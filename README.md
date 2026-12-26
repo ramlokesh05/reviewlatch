@@ -8,7 +8,7 @@
 ![Adversarial](https://img.shields.io/badge/adversarial%20benchmark-326%2F326%20pass%20(0%25%20FP)-10b981?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)
 
-[繁體中文](README.zh-TW.md) · [Contributing](CONTRIBUTING.md) · [Configuration](docs/configuration.md) · [Agent workflow](docs/agent-workflow.md) · [Security model](docs/security.md) · [Adversarial report](docs/adversarial-benchmark.md)
+[繁體中文](README.zh-TW.md) · [Contributing](CONTRIBUTING.md) · [Configuration](docs/configuration.md) · [Agent workflow](docs/agent-workflow.md) · [Security model](docs/security.md) · [Adversarial report](docs/adversarial-benchmark.md) · [Empirical OSS audit](docs/empirical-oss-audit.md)
 
 ## 30-Second Read-Only X-Ray: Audit Your Last 20 Merged PRs
 
@@ -119,6 +119,14 @@ Use the [composite action](action.yml) with a trusted checkout and pinned versio
 The [agent workflow](docs/agent-workflow.md) includes a portable instruction block: small tracked task → isolated implementation → focused validation → independent review → verified feedback resolution → fresh evidence → authorized merge.
 
 For multi-model review orchestration, `review-post`, explicit `threads --resolve / --reply` (dry-run by default), and `handoff-plan` (`agy-review-state:v1` round preservation + fail-closed `idle` gates pairing with [`antigravity-compaction-guard`](https://github.com/Riho-He/antigravity-compaction-guard)) are built into `src/cli.ts`, alongside an optional project-agnostic [Antigravity plugin](integrations/antigravity-plugin/README.md).
+
+## Companion Ecosystem (3-Layer Agent Reliability Suite)
+
+| Layer | Repository | Focus |
+| --- | --- | --- |
+| 1. Behavioral Methodology | [`sunpochin/agent-verification-skills`](https://github.com/sunpochin/agent-verification-skills) | Five portable verification playbooks (`awm-*`) for onboarding, debugging, review evidence, frontend checks, and skill safety |
+| 2. Session Continuity | [`sunpochin/antigravity-session-radar`](https://github.com/sunpochin/antigravity-session-radar) | Sub-second session discovery, safety-gated parallel resume, and `O(1)` auto-archiving |
+| 3. Delivery Enforcement | [`sunpochin/reviewlatch`](https://github.com/sunpochin/reviewlatch) | Fail-closed GitHub PR gate, read-only `audit-history`, merge-head lock, and cross-vendor review loop SSOT (this repo) |
 
 ## Contributing & Status
 

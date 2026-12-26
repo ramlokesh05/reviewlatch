@@ -3,7 +3,7 @@
 
 **跨模型 AI Coding 工作流的最後一哩安全栓 —— 加上 30 秒歷史照妖鏡，只讓確實審過目前版本的 PR 合併。**
 
-[English](README.md) · [參與貢獻](CONTRIBUTING.md) · [設定說明](docs/configuration.md) · [AI 工作流程](docs/agent-workflow.md) · [安全邊界](docs/security.md) · [紅藍對抗報告](docs/adversarial-benchmark.md)
+[English](README.md) · [參與貢獻](CONTRIBUTING.md) · [設定說明](docs/configuration.md) · [AI 工作流程](docs/agent-workflow.md) · [安全邊界](docs/security.md) · [紅藍對抗報告](docs/adversarial-benchmark.md) · [25 倉實證審計](docs/empirical-oss-audit.md)
 
 ## 30 秒唯讀健檢：掃描自己專案的已合併 PR
 
@@ -68,8 +68,6 @@ bun run test
 
 ## 經過 326 題紅藍對抗與良性對照淬鍊
 
-## 經過 326 題紅藍對抗與良性對照淬鍊
-
 ReviewLatch 經歷 4 輪自動化紅藍對抗演進測試（詳見 [紅藍對抗報告](docs/adversarial-benchmark.md)）：從第 1 輪 44.2%（31 類繞過手法、249 題）與第 2 輪 36.0%（306 題，含零寬字元／Kelvin 符號登入偽造、TOCTOU 合併競態、Markdown code-span 假標記與嚴重度洗白），一路修補至 **326/326 全數通過（100.0% 召回率、0% 誤報）**。
 
 ## 接到自己的專案
@@ -81,6 +79,14 @@ bun src/cli.ts merge 42 --repo OWNER/REPO --config /trusted/reviewlatch.json --l
 ```
 
 `gate` 只檢查審查與討論，避免 CI 等待自己死結；`review-post`、`threads --resolve / --reply` 預設皆為 dry-run；`handoff-plan` 可配合 [`antigravity-compaction-guard`](https://github.com/Riho-He/antigravity-compaction-guard) 在跨 session 長對話保留 `agy-review-state:v1` 輪次。本工具目前僅支援 `github.com`，屬輔助門閂而非存取控制邊界，且無法讓審查／討論／合併完全具原子性，請務必維持 GitHub Branch Protection 與 Rulesets 啟用；詳見 [安全邊界](docs/security.md) 與 [NOTICE.md](NOTICE.md)。
+
+## 配套生態系（3 層 Agent 可靠度套件）
+
+| 層級 | 儲存庫 | 核心焦點 |
+| --- | --- | --- |
+| 1. 行為方法論 | [`sunpochin/agent-verification-skills`](https://github.com/sunpochin/agent-verification-skills) | 5 套可攜式驗證工作手冊（`awm-*`），涵蓋專案上手、除錯、審查證據、前端檢驗與 Skill 安全 |
+| 2. Session 延續性 | [`sunpochin/antigravity-session-radar`](https://github.com/sunpochin/antigravity-session-radar) | 亞秒級 Session 探勘、安全閘門平行續跑與 `O(1)` 自動封存 |
+| 3. 交付門閂 | [`sunpochin/reviewlatch`](https://github.com/sunpochin/reviewlatch) | Fail-closed GitHub PR 門閂、唯讀 `audit-history`、Merge-Head 鎖與跨模型審查迴圈 SSOT（本專案） |
 
 ## 參與貢獻
 
