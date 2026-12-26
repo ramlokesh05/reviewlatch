@@ -20,9 +20,17 @@ export class OperationError extends Error {
   }
 }
 
-// 僅在 GitHub REST 明確因 422 行號／diff hunk 驗證失敗拒收時，才允許退回檔案層級 thread；逾時或解析失敗不可重試，避免產生重複或幽靈 thread。
-function isInvalidLineRejection(output: string): boolean {
-  return /\b422\b/.test(output) && /\b(?:line|side|diff hunk|pull_request_review_comment|pull_request_review_thread)\b/i.test(output);
+// 僅在 GitHub REST 明確因 HTTP 422 行號／diff hunk 驗證失敗拒收時，才允許退回檔案層級 thread；逾時、5xx 或其他 422（例如 body）不可重試，避免產生重複或幽靈 thread。
+export function isInvalidLineRejection(output: string): boolean {
+  const hasHttp422 =
+    /(?:^|\n)\s*gh:\s*.*\(HTTP 422\)/m.test(output) ||
+    /"status"\s*:\s*"?422"?/.test(output) ||
+    /\bHTTP\/[0-9.]+\s+422\b/.test(output);
+  if (!hasHttp422) return false;
+  return (
+    /"field"\s*:\s*"(?:line|side|start_line|start_side|position)"/.test(output) ||
+    /\b(?:diff_hunk|diff hunk|pull_request_review_comment\.line|could not be resolved)\b/i.test(output)
+  );
 }
 
 export function runGh(args: string[]): unknown {

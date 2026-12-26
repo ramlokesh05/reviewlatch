@@ -1,6 +1,6 @@
 /* 檔案用途：驗證分頁、來源與競態；所在層：adapter 測試；主要關聯：github.ts。 */
 import { expect, test } from 'bun:test';
-import { collectSnapshot, publishStatus, type Runner } from '../../src/github.ts';
+import { collectSnapshot, isInvalidLineRejection, publishStatus, type Runner } from '../../src/github.ts';
 import { object } from '../../src/model.ts';
 import { HEAD, fakeGitHub, policy, snapshot } from '../fixtures.ts';
 
@@ -102,4 +102,10 @@ test('a fork main branch does not make all target-main PRs dependents', () => {
 test('same-repository dependent detection excludes the PR itself', () => {
   const s = snapshot(); s.dependents = [7, 8];
   expect(collectSnapshot(fakeGitHub(s).run, 'example/project', 7, policy()).dependents).toEqual([8]);
+});
+test('isInvalidLineRejection accepts HTTP 422 line/diff_hunk errors and rejects 500 or body 422s', () => {
+  expect(isInvalidLineRejection('gh: Unprocessable Entity (HTTP 422)\n{"errors":[{"field":"line"}]}')).toBe(true);
+  expect(isInvalidLineRejection('gh: Unprocessable Entity (HTTP 422)\ndiff_hunk mismatch')).toBe(true);
+  expect(isInvalidLineRejection('gh: Bad Gateway (HTTP 502) request 422 bytes on command line')).toBe(false);
+  expect(isInvalidLineRejection('gh: Unprocessable Entity (HTTP 422)\n{"errors":[{"field":"body"}]}')).toBe(false);
 });

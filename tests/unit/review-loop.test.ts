@@ -63,6 +63,15 @@ test('validates payload, rejects @codex mentions, and classifies impact-class P2
     validateReviewPayload(basePayload({ maxRounds: 4 })),
   ).toThrow();
   expect(() =>
+    validateReviewPayload(basePayload({ previousCommentUrl: 'https://github.com/example-org/example-app/pull/42#issuecomment-1' })),
+  ).toThrow();
+  expect(() =>
+    validateReviewPayload(basePayload({ round: 2, previousCommentUrl: 'javascript:alert(1)' })),
+  ).toThrow();
+  expect(
+    validateReviewPayload(basePayload({ round: 2, previousCommentUrl: 'https://github.com/example-org/example-app/pull/42#issuecomment-1' })).previousCommentUrl,
+  ).toBe('https://github.com/example-org/example-app/pull/42#issuecomment-1');
+  expect(() =>
     validateReviewPayload(
       basePayload({
         findings: [
