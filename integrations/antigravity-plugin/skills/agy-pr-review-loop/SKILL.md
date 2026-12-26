@@ -37,6 +37,18 @@ This skill runs an end-to-end **Implement -> Independent Review -> Auto-Fix -> R
      ```
    - Record the exact PR number, 40-char `HEAD` SHA, round index (`1..3`), and open/resolved thread IDs in the 5-section handoff anchor so the successor session preserves the 3-round stop-loss counter.
    - **Fail-closed fallback (`--mode idle`)**: Fall back to `--mode idle` whenever `compaction-guard` is absent, `auto_continue` is `false`, all requested steps are already 100% delivered, or **any** stop gate is reached (`round >= 3` `stop_loss`, disputed finding awaiting owner decision, unapproved migration/destructive boundary, or a policy/release merge gate requiring explicit human confirmation). Even for `--mode idle` relays, write the 5-section note via `write_file` and pass `--anchor-file "<artifactDir>/scratch/handoff-note.md"` (omitting `--continue-prompt-file`), never a shell heredoc. Never infer new merge or release authorization from a session handoff.
+9. **BLOCKED_GATE continuation & cross-vendor reviewer fallback**:
+   <!-- 跨廠商交叉複審可避免單一模型盲點；配額耗盡時依序降級並在乾淨上下文退回自身模型，可防止無限等待外部配額而卡死流程。 -->
+   - **Trigger**: Applies **only** when a PR/session stopped at a `BLOCKED_GATE` (e.g., 3-round `stop_loss`, disputed finding, or bot quota block) **and the user explicitly authorizes continuing fixes** (e.g., 「繼續修」 / "continue fixing"). Never auto-trigger without explicit user authorization.
+   - **Cross-vendor primary reviewer**: After fixing, run the independent clean-context re-review with a **different vendor/company's model** from the active fixer using strictly read-only local CLIs (never post GitHub bot review-request comments automatically without separate explicit user authorization):
+     - Fixer is Google Gemini (Antigravity default) → try **OpenAI GPT** first (local read-only `codex exec -C <worktree> --sandbox read-only --ephemeral ...`, preferring pinned `<mergeBaseSha>..<headSha>`, or `codex exec -C <worktree> --sandbox read-only --ephemeral review --base origin/<baseRef>`), then **Anthropic Claude** (`cd <worktree> && git diff <mergeBaseSha>..<headSha> | claude -p --permission-mode plan --no-session-persistence --disallowedTools Edit,Write,NotebookEdit,Bash --strict-mcp-config ...` — note `plan` mode is not an OS sandbox, so `Bash` is disabled and the diff is piped via stdin).
+     - Fixer is Anthropic Claude → try **OpenAI GPT** (`codex exec -C <worktree> --sandbox read-only --ephemeral ...`) first, then **Google Gemini** (`gemini --approval-mode plan` read-only or clean-context Antigravity `research` subagent).
+     - Fixer is OpenAI GPT/Codex → try **Anthropic Claude** (`cd <worktree> && git diff <mergeBaseSha>..<headSha> | claude -p --permission-mode plan --no-session-persistence --disallowedTools Edit,Write,NotebookEdit,Bash --strict-mcp-config ...`) first, then **Google Gemini**.
+   - **Quota / availability fallback chain**: If the chosen cross-vendor reviewer fails due to quota/rate limit (`429`, `quota`, `rate limit`, `usage limit`, `capacity`, `credit balance`) or is unavailable (CLI missing or unauthenticated), automatically fall back in order:
+     1. Secondary cross-vendor model (e.g., Claude if OpenAI hit quota, or GPT if Claude hit quota).
+     2. Alternate model tier within the current vendor (a fresh zero-history `"research"` subagent on another model tier).
+     3. Clean-context self model (`invoke_subagent(TypeName="research", Model="inherit")` with **zero implementation chat history** — never review inside the polluted fixer context).
+   - **Strict invariants**: External CLI reviews must stay strictly **read-only** (no file edits, commits, pushes, merges, or unrequested GitHub review-request comments); never include `@codex` in `reviewlatch review-post` payloads or thread replies; keep bounded rounds (at most 3 rounds per newly authorized cycle, recording any prior cycle stop-loss URL in `ReviewRoundPayload.limitations`); record the actual reviewer vendor/model in `ReviewRoundPayload.reviewerModel` and any fallback reason in `ReviewRoundPayload.limitations` (plus the final report).
 
 ---
 
@@ -46,6 +58,7 @@ This skill runs an end-to-end **Implement -> Independent Review -> Auto-Fix -> R
    - Read `AGENTS.md`, `TECHNICAL.md`, and `reviewlatch.json`.
    - Implement in an isolated branch/worktree based on `origin/<baseBranch>`, run repo checks (e.g. `bun run check` / unit tests / lint / typecheck), commit cleanly, push once, and open a non-Draft PR targeting `<baseBranch>`.
 2. **Independent Review Loop (`round = 1..3`)**:
+   - When continuing fixes from a `BLOCKED_GATE` upon explicit user instruction (e.g., 「繼續修」), apply Guardrail #9 for cross-vendor re-review and quota-limit fallback.
    - Spawn a fresh read-only `"research"` subagent verifying `git rev-parse HEAD`, `git merge-base origin/<baseBranch> HEAD`, full diff, and changed files against `AGENTS.md`.
    - Have it write JSON matching `ReviewRoundPayload` (`src/review-loop.ts` schema) into an isolated temp directory (`TMPD=$(mktemp -d -t agy-review-loop.XXXXXX)`), post via `review-post --input "$TMPD/r<round>.json" --repo <OWNER/REPO> --execute --json`, and remove `$TMPD/r<round>.json` and `$TMPD` afterward.
    - **Stop loop if**: `blockingCount === 0` (`clean`), `round >= 3` (`stop_loss`), or `failedThreads.length > 0`.
@@ -79,6 +92,9 @@ run_workflow(
         "max_tokens": 600000,
         "max_seconds": 1800,
         "skip_implement": True,
+        "cross_vendor_review": False,  # set True when user authorizes continuing fixes on a BLOCKED_GATE PR
+        "fixer_vendor": "gemini",
+        "cross_vendor_order": ["codex", "claude", "gemini", "alternate", "self"],
     },
 )
 ```

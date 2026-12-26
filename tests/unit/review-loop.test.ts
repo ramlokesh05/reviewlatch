@@ -198,3 +198,114 @@ test('antigravity plugin documents conditional compaction-guard auto-continue wi
   expect(skillText).not.toMatch(/--continue-prompt\s+["'<]/);
   expect(skillText).not.toMatch(/--reply\s+["'<]/);
 });
+
+test('antigravity plugin defines opt-in cross-vendor BLOCKED_GATE re-review and quota fallback', async () => {
+  // 驗證公開外掛同時具備跨廠商複審、配額降級、工作樹隔離唯讀旗標，以及不主動張貼 @codex 觸發留言。
+  const skillText = await Bun.file(new URL('../../integrations/antigravity-plugin/skills/agy-pr-review-loop/SKILL.md', import.meta.url)).text();
+  const readmeText = await Bun.file(new URL('../../integrations/antigravity-plugin/README.md', import.meta.url)).text();
+  const workflowText = await Bun.file(new URL('../../integrations/antigravity-plugin/workflows/agy-pr-review-loop.py', import.meta.url)).text();
+
+  for (const doc of [skillText, readmeText]) {
+    expect(doc).toContain('BLOCKED_GATE');
+    expect(doc).toContain('credit balance');
+    expect(doc).toContain('--sandbox read-only');
+    expect(doc).toContain('--disallowedTools Edit,Write,NotebookEdit,Bash');
+    expect(doc).toContain('ReviewRoundPayload.reviewerModel');
+    expect(doc).not.toContain('@codex review');
+  }
+  expect(skillText).toContain('Quota / availability fallback chain');
+  expect(skillText).toContain('strictly **read-only**');
+
+  expect(workflowText).toContain('ALLOWED_REVIEW_VENDORS');
+  expect(workflowText).toContain('ALLOWED_FIXER_VENDORS');
+  expect(workflowText).toContain('cross_vendor_review');
+  expect(workflowText).toContain('cross_vendor_order');
+  expect(workflowText).toContain('--sandbox read-only');
+  expect(workflowText).toContain('--disallowedTools Edit,Write,NotebookEdit,Bash');
+  expect(workflowText).toContain('ReviewRoundPayload.reviewerModel');
+  expect(workflowText).toContain('ReviewRoundPayload.limitations');
+  expect(workflowText).not.toContain('@codex review');
+
+  // 確保跨廠商複審指令出現在 write payload 與 finish 之前，避免先結束才檢查 cross_vendor_block。
+  const crossIdx = workflowText.indexOf('Cross-vendor second opinion is ENABLED');
+  const blockIdx = workflowText.indexOf('{cross_vendor_block}');
+  const finishIdx = workflowText.indexOf('Return REVIEW_SCHEMA JSON via finish.');
+  expect(crossIdx).toBeGreaterThan(-1);
+  expect(blockIdx).toBeGreaterThan(crossIdx);
+  expect(finishIdx).toBeGreaterThan(blockIdx);
+
+  // 直接以 Python 驗證 require_vendor_order、strict bool、fixer_vendor 過濾與 build_review_prompt 渲染結果。
+  const repoCwd = Bun.fileURLToPath(new URL('../../', import.meta.url));
+  const prefixEnd = workflowText.indexOf('PREPARE_SCHEMA =');
+  expect(prefixEnd).toBeGreaterThan(0);
+  const pyCheck = `
+import os, json, re, shlex, shutil, tempfile
+from urllib.parse import urlparse
+args = {"pr_number": 7, "worktree_path": os.getcwd(), "repo_slug": "example-org/example-app", "cross_vendor_order": None, "fixer_vendor": "codex", "cross_vendor_review": True}
+${workflowText.slice(workflowText.indexOf('ALLOWED_MODELS ='), prefixEnd)}
+assert cross_vendor_review is True
+assert effective_vendor_order == ["claude", "gemini", "alternate", "self"], effective_vendor_order
+assert require_vendor_order(["claude", "claude", "self"]) == ["claude", "self"]
+for bad in [[], None, "codex", ["unknown"], ["CODEX"], [True]]:
+    try:
+        require_vendor_order(bad)
+        raise AssertionError(f"should fail: {bad!r}")
+    except ValueError:
+        pass
+
+# 驗證 build_review_prompt：claude 命令不含雙引號內嵌 q_wt、步驟順序正確、無 self 時步驟 7 顯式 fail-closed
+special_wt = "/tmp/wt-$(echo pwn) spaced"
+prompt_fail_closed = build_review_prompt(
+    active_pr=7, q_repo="example-org/example-app", q_wt=shlex.quote(special_wt),
+    q_cfg="reviewlatch.json", q_cli="src/cli.ts", q_base="main", base_ref="main",
+    head_sha="a" * 40, merge_base_sha="b" * 40, round_idx=1, max_rounds=3,
+    payload_path="/tmp/r1.json", high_risk=False, previous_comment_url=None,
+    cross_vendor_review=True, effective_vendor_order=["claude", "codex"], fixer_vendor="gemini",
+)
+assert "--disallowedTools Edit,Write,NotebookEdit,Bash" in prompt_fail_closed
+claude_line = next(ln for ln in prompt_fail_closed.splitlines() if "claude -p" in ln)
+assert shlex.quote(special_wt) in claude_line.split("&&", 1)[0]
+assert shlex.quote(special_wt) not in claude_line.split("claude -p", 1)[1]
+assert "7. Unless Step 4 failed closed without a reviewer" in prompt_fail_closed
+assert prompt_fail_closed.index("4. Cross-vendor") < prompt_fail_closed.index("7. Unless Step 4")
+assert prompt_fail_closed.index("7. Unless Step 4") < prompt_fail_closed.index("Return REVIEW_SCHEMA JSON via finish.")
+
+prompt_disabled = build_review_prompt(
+    active_pr=7, q_repo="example-org/example-app", q_wt=shlex.quote(special_wt),
+    q_cfg="reviewlatch.json", q_cli="src/cli.ts", q_base="main", base_ref="main",
+    head_sha="a" * 40, merge_base_sha="b" * 40, round_idx=1, max_rounds=3,
+    payload_path="/tmp/r1.json", high_risk=False, previous_comment_url=None,
+    cross_vendor_review=False, effective_vendor_order=[], fixer_vendor="gemini",
+)
+assert "4. Classify findings" in prompt_disabled
+assert "6. Write payload JSON" in prompt_disabled
+assert "Unless Step 4 failed closed" not in prompt_disabled
+`;
+  const proc = Bun.spawnSync(['python3', '-B', '-c', pyCheck], {
+    cwd: repoCwd,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(proc.exitCode).toBe(0);
+
+  // 驗證 cross_vendor_review 拒絕字串 "false"、不合法 fixer_vendor 與過濾後空清單。
+  for (const [badArgs, expectedMsg] of [
+    [{ pr_number: 7, worktree_path: repoCwd, repo_slug: 'example-org/example-app', cross_vendor_review: 'false' }, 'cross_vendor_review must be a boolean'],
+    [{ pr_number: 7, worktree_path: repoCwd, repo_slug: 'example-org/example-app', fixer_vendor: 'openai' }, 'fixer_vendor must be one of'],
+    [{ pr_number: 7, worktree_path: repoCwd, repo_slug: 'example-org/example-app', cross_vendor_review: true, fixer_vendor: 'codex', cross_vendor_order: ['codex'] }, 'no eligible reviewer'],
+  ] as const) {
+    const errCheck = `
+import os, json, re, shlex, shutil, tempfile
+from urllib.parse import urlparse
+args = json.loads(${JSON.stringify(JSON.stringify(badArgs))})
+${workflowText.slice(workflowText.indexOf('ALLOWED_MODELS ='), prefixEnd)}
+`;
+    const badProc = Bun.spawnSync(['python3', '-B', '-c', errCheck], {
+      cwd: repoCwd,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect(badProc.exitCode).not.toBe(0);
+    expect(badProc.stderr.toString()).toContain(expectedMsg);
+  }
+});
