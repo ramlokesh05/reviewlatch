@@ -35,7 +35,7 @@ ReviewLatch **不是**要取代 GitHub Branch Protection，也不是另一個 AI
 | **大廠 AI Reviewer** | Gemini Code Assist、OpenAI Codex、Claude Code Review、CodeRabbit | 機率型程式碼審查與建議 | AI 剛審完，Agent 又偷推一個 commit，CI 轉綠就直接合併。 |
 | **GitHub 原生防護** | Branch Protection / Rulesets | 伺服器端保護分支規則 | 無法回溯掃描已合併 PR 歷史；機器人 `COMMENTED` 摘要（`**Reviewed commit:**`）鎖不住當前 `HEAD`；缺少合併前本地雙重讀取 TOCTOU 鎖。 |
 | **企業級 Merge Queue** | Palantir Policy-Bot、Mergify、Aviator、Graphite | 複雜組織審批矩陣與排隊合併 | 重型 SaaS 或需自架並授與寫入權限，對每天用 Claude/Codex/Gemini 的個人與小團隊過於沉重。 |
-| **ReviewLatch** | `reviewlatch`（零依賴 CLI + Action） | 跨模型確定性門閂 + 30 秒歷史健檢 | 本機或 CI 透過 `gh` 執行，嚴格驗證 `HEAD == 已審版本`、未解討論、釘選 App ID 與 `--expect-head` 雙讀鎖。 |
+| **ReviewLatch** | `reviewlatch`（零依賴 CLI + Action） | 跨模型確定性門閂 + 30 秒歷史健檢 | 本機或 CI 透過 `gh` 執行，嚴格驗證 `HEAD == 已審版本`（支援 `approval`、`codex` 與零行內意見 `gemini` 模式）、未解討論、釘選 App ID 與 `--expect-head` 雙讀鎖。 |
 
 <p align="center">
   <img src="assets/hero-latch-flow.svg" alt="ReviewLatch 交付門閂架構與風險對照圖" width="100%" />
@@ -68,6 +68,8 @@ bun run test
 
 ## 經過 326 題紅藍對抗與良性對照淬鍊
 
+## 經過 326 題紅藍對抗與良性對照淬鍊
+
 ReviewLatch 經歷 4 輪自動化紅藍對抗演進測試（詳見 [紅藍對抗報告](docs/adversarial-benchmark.md)）：從第 1 輪 44.2%（31 類繞過手法、249 題）與第 2 輪 36.0%（306 題，含零寬字元／Kelvin 符號登入偽造、TOCTOU 合併競態、Markdown code-span 假標記與嚴重度洗白），一路修補至 **326/326 全數通過（100.0% 召回率、0% 誤報）**。
 
 ## 接到自己的專案
@@ -82,4 +84,4 @@ bun src/cli.ts merge 42 --repo OWNER/REPO --config /trusted/reviewlatch.json --l
 
 ## 參與貢獻
 
-想幫忙新增 **CodeRabbit / Gemini / Claude / Copilot** 審查摘要解析器、補充日／韓／西語系，或挑戰用合成測試擊穿純決策核心嗎？請見 [CONTRIBUTING.md](CONTRIBUTING.md)，全部測試在 1 秒內跑完且不需要任何外部憑證。
+想幫忙新增 **CodeRabbit / Claude / Copilot** 審查摘要解析器、補充日／韓／西語系，或挑戰用合成測試擊穿純決策核心嗎？請見 [CONTRIBUTING.md](CONTRIBUTING.md)，全部測試在 1 秒內跑完且不需要任何外部憑證。
