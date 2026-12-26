@@ -745,9 +745,20 @@ function activeReceiptLines(body: string): string[] | null {
   if (normalized.includes('\r')) return null;
   const lines = normalized.split('\n');
   const active: string[] = [];
+  let paragraph: string[] = [];
   let fenceChar: '`' | '~' | null = null;
   let fenceLen = 0;
   let inNonReceiptHtmlComment = false;
+
+  const flushParagraph = () => {
+    if (paragraph.length === 0) return;
+    // 在同一段落內跨行清除成對 inline code span，避免多行反引號範例（如 `\n<!-- agy-review-state:v1 ... -->\n`）被誤認為有效收據，同時不在空行或區塊邊界跨段配對。
+    const stripped = replaceInlineCodeSpans(paragraph.join('\n')).split('\n');
+    for (const line of stripped) {
+      if (line.trim() !== '') active.push(line);
+    }
+    paragraph = [];
+  };
 
   for (const line of lines) {
     if (fenceChar !== null) {
@@ -767,21 +778,33 @@ function activeReceiptLines(body: string): string[] | null {
       const marker = openMatch[1]!;
       const rest = openMatch[2]!;
       if (!(marker[0] === '`' && rest.includes('`'))) {
+        flushParagraph();
         fenceChar = marker[0] as '`' | '~';
         fenceLen = marker.length;
         continue;
       }
     }
     // 排除 blockquote 與縮排程式碼區塊，避免引用他人收據或貼範例時誤判成真實審查收據。
-    if (/^(?: {4}|\t)/.test(line) || line.trimStart().startsWith('>')) continue;
-    // 略過非收據的單行或多行 HTML 註解（但保留含 agy-review-state: 的 HTML 註解行交由 parser 嚴格驗證／攔截異常格式）。
-    const trimmed = line.trimStart();
-    if (trimmed.startsWith('<!--') && !isReceiptCandidateLine(line)) {
-      if (!line.includes('-->')) inNonReceiptHtmlComment = true;
+    if (/^(?: {4}|\t)/.test(line) || line.trimStart().startsWith('>')) {
+      flushParagraph();
       continue;
     }
-    active.push(line);
+    // 略過非收據的單行或多行 HTML 註解（但保留含 agy-review-state: 的 HTML 註解行交由 parser 嚴格驗證／攔截異常格式）。
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('<!--') && !RECEIPT_CANDIDATE_RE.test(line.replace(INVISIBLE_FORMAT_RE, ''))) {
+      if (!line.includes('-->')) {
+        flushParagraph();
+        inNonReceiptHtmlComment = true;
+      }
+      continue;
+    }
+    if (trimmed === '') {
+      flushParagraph();
+      continue;
+    }
+    paragraph.push(line);
   }
+  flushParagraph();
   return active;
 }
 

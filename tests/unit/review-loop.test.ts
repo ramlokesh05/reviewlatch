@@ -480,6 +480,13 @@ test('parseAgyReviewReceipt validates formatPrSummaryComment round-trip and igno
   expect(parseAgyReviewReceipt(`> ${validLine}`)).toBeNull();
   expect(parseAgyReviewReceipt(`    ${validLine}`)).toBeNull();
   expect(parseAgyReviewReceipt(`Inline docs: \`${validLine}\``)).toBeNull();
+  // 跨行 inline backtick code span（包含範例註解）不得被視為有效收據或觸發 raw marker。
+  expect(hasRawAgyReceiptMarker(`Example:\n\`\n${validLine}\n\``)).toBe(false);
+  expect(parseAgyReviewReceipt(`Example:\n\`\n${validLine}\n\``)).toBeNull();
+  expect(hasRawAgyReceiptMarker(`Example:\n\`\`\n<!-- note -->\n${validLine}\n\`\``)).toBe(false);
+  expect(parseAgyReviewReceipt(`Example:\n\`\`\n<!-- note -->\n${validLine}\n\`\``)).toBeNull();
+  // 前一段落的未閉合單一反引號不得跨空行遮蔽後續段落中的真實收據。
+  expect(parseAgyReviewReceipt(`Unclosed \` backtick\n\n${validLine}`)).toEqual(parsed);
   expect(parseAgyReviewReceipt(`${validLine}\n${validLine}`)).toBeNull();
   expect(parseAgyReviewReceipt('<!-- agy-review-state:v1 {"round":1,"round":2} -->')).toBeNull();
   expect(parseAgyReviewReceipt(`<!-- agy-review-state:v1 ${JSON.stringify({ ...parsed!, round: 4 })} -->`)).toBeNull();
