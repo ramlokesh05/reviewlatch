@@ -30,6 +30,7 @@ bun run test
 - PR 狀態摘要與未結案討論清單。
 - 預設唯讀的合併預檢；真的合併必須指定完整 head SHA，送出前再查一次。
 - GitHub Actions adapter，以及可放進各種 AI 工具的工作流程。
+- 跨專案獨立審查張貼（`review-post`）與審查討論顯式結案／回覆（`threads --resolve / --reply`），寫入預設 dry-run，須明確加 `--execute` 才送出，並附選用之通用 [Antigravity 外掛](integrations/antigravity-plugin/README.md)。
 
 `status` 是完整合併預檢，`gate` 只檢查審查與討論，避免 CI 等待自己的死結。`gate --publish` 才會寫入 GitHub status。工具不會主動叫 bot 重審、不會自動關閉討論，也不會自行決定發布。
 

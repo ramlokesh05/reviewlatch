@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /*
-檔案用途：可獨立安裝的命令列入口；所在層：CLI；主要關聯：policy、github、delivery、i18n。
+檔案用途：可獨立安裝的命令列入口；所在層：CLI；主要關聯：policy、github、delivery、review-post、threads-write、i18n。
 */
 import { readFileSync } from 'node:fs';
 import { evaluate } from './gate.ts';
@@ -9,14 +9,51 @@ import { mergePullRequest } from './delivery.ts';
 import { InputError, integer, parseSnapshot, repository, sha } from './model.ts';
 import { parsePolicy } from './policy.ts';
 import { detectLocale, text, type Locale } from './i18n.ts';
+import { validateReviewPayload } from './review-loop.ts';
+import { postReviewRound } from './review-post.ts';
+import { mutateReviewThreads } from './threads-write.ts';
 
-type Args = { command: string; number: number; config: string; repo: string; snapshot?: string;
-  json: boolean; locale: Locale; execute: boolean; publish: boolean; release: boolean; expectedHead?: string };
+type Args = {
+  command: string;
+  number: number;
+  config: string;
+  repo: string;
+  snapshot?: string;
+  input?: string;
+  resolveIds: string[];
+  replyIds: string[];
+  reply?: string;
+  bodyFile?: string;
+  json: boolean;
+  locale: Locale;
+  execute: boolean;
+  publish: boolean;
+  release: boolean;
+  expectedHead?: string;
+};
+
+function parseCsvIds(raw: string, field: string): string[] {
+  const ids = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!ids.length) throw new InputError(field);
+  return ids;
+}
+
 export function parseArgs(argv: string[]): Args | null {
   if (!argv.length || argv[0] === '--help' || argv[0] === '-h') return null;
-  const result: Args = { command: argv[0]!, number: 0, config: '', repo: '', json: false,
-    locale: detectLocale(), execute: false, publish: false, release: false };
-  if (!['check', 'status', 'threads', 'merge', 'gate'].includes(result.command)) throw new InputError('command');
+  const result: Args = {
+    command: argv[0]!,
+    number: 0,
+    config: '',
+    repo: '',
+    resolveIds: [],
+    replyIds: [],
+    json: false,
+    locale: detectLocale(),
+    execute: false,
+    publish: false,
+    release: false,
+  };
+  if (!['check', 'status', 'threads', 'merge', 'gate', 'review-post'].includes(result.command)) throw new InputError('command');
   const flags = new Set<string>();
   for (let i = 1; i < argv.length; i++) {
     const key = argv[i]!;
@@ -27,12 +64,17 @@ export function parseArgs(argv: string[]): Args | null {
     else if (key === '--execute') result.execute = true;
     else if (key === '--publish') result.publish = true;
     else if (key === '--release') result.release = true;
-    else if (['--config', '--repo', '--snapshot', '--locale', '--expect-head'].includes(key)) {
+    else if (['--config', '--repo', '--snapshot', '--locale', '--expect-head', '--input', '--resolve', '--reply-ids', '--reply', '--body-file'].includes(key)) {
       const value = argv[++i];
       if (!value || value.startsWith('--')) throw new InputError(key);
       if (key === '--config') result.config = value;
       if (key === '--repo') result.repo = repository(value);
       if (key === '--snapshot') result.snapshot = value;
+      if (key === '--input') result.input = value;
+      if (key === '--resolve') result.resolveIds = parseCsvIds(value, 'resolve');
+      if (key === '--reply-ids') result.replyIds = parseCsvIds(value, 'reply-ids');
+      if (key === '--reply') result.reply = value;
+      if (key === '--body-file') result.bodyFile = value;
       if (key === '--expect-head') result.expectedHead = sha(value, 'expect-head');
       if (key === '--locale') {
         if (!['en', 'zh', 'id'].includes(value)) throw new InputError('locale');
@@ -40,6 +82,32 @@ export function parseArgs(argv: string[]): Args | null {
       }
     } else throw new InputError('argument');
   }
+
+  const hasThreadMutation = result.resolveIds.length > 0 || result.replyIds.length > 0 || result.reply !== undefined || result.bodyFile !== undefined;
+  if (result.reply !== undefined && result.bodyFile !== undefined) throw new InputError('reply');
+  if (result.command !== 'threads' && hasThreadMutation) throw new InputError('threadsMutation');
+  if (result.command !== 'review-post' && result.input !== undefined) throw new InputError('input');
+
+  if (result.command === 'review-post') {
+    if (!result.input || !result.repo || result.snapshot || result.number || result.publish || result.release || result.expectedHead) {
+      throw new InputError('reviewPostMode');
+    }
+    return result;
+  }
+
+  if (result.command === 'threads' && hasThreadMutation) {
+    if (result.snapshot || !result.number || !result.repo || result.publish || result.release || result.expectedHead) {
+      throw new InputError('threadsMutationMode');
+    }
+    if ((result.reply !== undefined || result.bodyFile !== undefined) && result.replyIds.length === 0 && result.resolveIds.length === 0) {
+      throw new InputError('threadIds');
+    }
+    if (result.replyIds.length > 0 && result.reply === undefined && result.bodyFile === undefined) {
+      throw new InputError('reply');
+    }
+    return result;
+  }
+
   if (!result.config) throw new InputError('config');
   if (result.command === 'check') {
     if (!result.snapshot || result.number || result.repo || result.publish || result.execute || result.expectedHead) throw new InputError('offline mode');
@@ -50,13 +118,16 @@ export function parseArgs(argv: string[]): Args | null {
   if (result.release && !['merge', 'check', 'status'].includes(result.command)) throw new InputError('release');
   return result;
 }
+
 function jsonFile(path: string): unknown {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { throw new InputError('JSON file'); }
 }
+
 function safeTerminal(value: string): string {
   // PR 路徑與遠端名稱是資料，不允許控制碼偽造終端機輸出。
   return value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '?');
 }
+
 export function main(argv: string[], run: Runner = runGh, write: (line: string) => void = console.log): number {
   let locale = detectLocale();
   const explicitLocale = argv[argv.indexOf('--locale') + 1];
@@ -65,6 +136,41 @@ export function main(argv: string[], run: Runner = runGh, write: (line: string) 
     const args = parseArgs(argv);
     if (!args) { write(text('help', locale)); return 0; }
     locale = args.locale;
+
+    if (args.command === 'review-post') {
+      const payload = validateReviewPayload(jsonFile(args.input!));
+      const result = postReviewRound(run, args.repo, payload, { execute: args.execute });
+      if (args.json) {
+        write(JSON.stringify({ schemaVersion: 1, ...result }));
+      } else {
+        write(text(result.dryRun ? 'reviewDryRun' : result.failedThreads.length ? 'reviewPostFailed' : 'reviewPosted', locale));
+        write(`${result.repository} #${result.prNumber} round=${result.round} decision=${result.decision.action}`);
+      }
+      return result.failedThreads.length > 0 ? 1 : 0;
+    }
+
+    const hasThreadMutation = args.resolveIds.length > 0 || args.replyIds.length > 0 || args.reply !== undefined || args.bodyFile !== undefined;
+    if (args.command === 'threads' && hasThreadMutation) {
+      let replyBody = args.reply;
+      if (args.bodyFile !== undefined) {
+        try { replyBody = readFileSync(args.bodyFile, 'utf8'); } catch { throw new InputError('bodyFile'); }
+      }
+      const effectiveReplyIds = args.replyIds.length ? args.replyIds : (replyBody !== undefined ? args.resolveIds : []);
+      const result = mutateReviewThreads(run, args.repo, args.number, {
+        resolveIds: args.resolveIds,
+        replyIds: effectiveReplyIds,
+        replyBody,
+        execute: args.execute,
+      });
+      if (args.json) {
+        write(JSON.stringify({ schemaVersion: 1, ...result }));
+      } else {
+        write(text(result.dryRun ? 'threadsDryRun' : 'threadsUpdated', locale));
+        write(`${result.repository} #${result.prNumber} resolved=${result.resolved.length} replied=${result.replied.length}`);
+      }
+      return 0;
+    }
+
     const policy = parsePolicy(jsonFile(args.config));
     if (args.command === 'merge') {
       const result = mergePullRequest(run, args.repo, args.number, policy, {

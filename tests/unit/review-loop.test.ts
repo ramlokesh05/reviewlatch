@@ -1,0 +1,175 @@
+/* 檔案用途：驗證獨立審查 payload、停損決策、行內 thread 降級與預設 dry-run 寫入邊界；所在層：單元測試；主要關聯：review-loop.ts、review-post.ts。 */
+import { expect, test } from 'bun:test';
+import {
+  buildInlineThreadApiArgs,
+  evaluateRoundDecision,
+  formatPrSummaryComment,
+  isBlockingFinding,
+  validateReviewPayload,
+} from '../../src/review-loop.ts';
+import { OperationError } from '../../src/github.ts';
+import { postReviewRound } from '../../src/review-post.ts';
+import { HEAD, BASE } from '../fixtures.ts';
+
+function basePayload(overrides: Record<string, unknown> = {}) {
+  return {
+    prNumber: 42,
+    round: 1,
+    maxRounds: 3,
+    headSha: HEAD,
+    baseRef: 'main',
+    mergeBaseSha: BASE,
+    reviewerModel: 'reviewer-model-example',
+    implementerModel: 'implementer-model-example',
+    reviewerContext: 'clean-subagent',
+    checkedAreas: ['input validation', 'error handling'],
+    verificationCommands: ['bun run test'],
+    limitations: ['synthetic test only'],
+    findings: [],
+    ...overrides,
+  };
+}
+
+test('validates payload, rejects @codex mentions, and classifies impact-class P2 as blocking', () => {
+  const valid = validateReviewPayload(
+    basePayload({
+      findings: [
+        {
+          severity: 'P2',
+          impactClass: true,
+          path: 'src/example.ts',
+          line: 12,
+          title: 'Missing guard',
+          detail: 'Unchecked bounds on input slice.',
+          suggestedFix: 'Validate bounds before slicing.',
+        },
+        {
+          severity: 'P3',
+          impactClass: false,
+          path: 'src/style.ts',
+          title: 'Minor naming',
+          detail: 'Variable could be clearer.',
+          suggestedFix: 'Rename variable.',
+        },
+      ],
+    }),
+  );
+  expect(valid.findings.filter(isBlockingFinding)).toHaveLength(1);
+
+  expect(() =>
+    validateReviewPayload(basePayload({ baseRef: '@codex review please' })),
+  ).toThrow();
+  expect(() =>
+    validateReviewPayload(basePayload({ maxRounds: 4 })),
+  ).toThrow();
+  expect(() =>
+    validateReviewPayload(basePayload({ previousCommentUrl: 'https://github.com/example-org/example-app/pull/42#issuecomment-1' })),
+  ).toThrow();
+  expect(() =>
+    validateReviewPayload(basePayload({ round: 2, previousCommentUrl: 'javascript:alert(1)' })),
+  ).toThrow();
+  expect(
+    validateReviewPayload(basePayload({ round: 2, previousCommentUrl: 'https://github.com/example-org/example-app/pull/42#issuecomment-1' })).previousCommentUrl,
+  ).toBe('https://github.com/example-org/example-app/pull/42#issuecomment-1');
+  expect(() =>
+    validateReviewPayload(
+      basePayload({
+        findings: [
+          {
+            severity: 'P1',
+            impactClass: false,
+            path: '../outside.ts',
+            title: 'Bad path',
+            detail: 'Traversal path.',
+            suggestedFix: 'Use repo-relative path.',
+          },
+        ],
+      }),
+    ),
+  ).toThrow();
+});
+
+test('enforces stop-loss at round 3 and escalates fixer from round 2', () => {
+  const blocking = [
+    {
+      severity: 'P1' as const,
+      impactClass: false,
+      path: 'src/a.ts',
+      title: 'Bug',
+      detail: 'Fails edge case.',
+      suggestedFix: 'Handle edge case.',
+    },
+  ];
+  expect(evaluateRoundDecision({ round: 1, maxRounds: 3, findings: blocking }).nextFixerRole).toBe('implementer');
+  expect(evaluateRoundDecision({ round: 2, maxRounds: 3, findings: blocking }).nextFixerRole).toBe('escalated');
+  expect(evaluateRoundDecision({ round: 3, maxRounds: 3, findings: blocking }).action).toBe('stop_loss');
+  expect(evaluateRoundDecision({ round: 1, maxRounds: 3, findings: [] }).action).toBe('clean');
+  expect(evaluateRoundDecision({ round: 1, maxRounds: 3, findings: blocking, headAdvanced: false }).action).toBe('needs_owner_decision');
+});
+
+test('postReviewRound dry-run performs zero writes and execute posts summary + line fallback', () => {
+  const payload = validateReviewPayload(
+    basePayload({
+      findings: [
+        {
+          severity: 'P1',
+          impactClass: false,
+          path: 'src/a.ts',
+          line: 99,
+          title: 'Off-diff line',
+          detail: 'Line outside hunk triggers file-level fallback.',
+          suggestedFix: 'Add missing check.',
+        },
+      ],
+    }),
+  );
+
+  let called = 0;
+  const dry = postReviewRound(() => { called += 1; return {}; }, 'example-org/example-app', payload, { execute: false });
+  expect(dry.dryRun).toBe(true);
+  expect(dry.blockingFindingsCount).toBe(1);
+  expect(called).toBe(0);
+
+  const summary = formatPrSummaryComment(payload);
+  expect(summary).toContain('agy-review-state:v1');
+
+  const calls: string[][] = [];
+  const res = postReviewRound(
+    (args) => {
+      calls.push(args);
+      if (args[0]!.includes('/issues/42/comments')) return { html_url: 'https://github.com/example-org/example-app/pull/42#issuecomment-1' };
+      if (args.some((a) => a.startsWith('line='))) throw new OperationError('github', { invalidLine: true });
+      return { html_url: 'https://github.com/example-org/example-app/pull/42#discussion_r1' };
+    },
+    'example-org/example-app',
+    payload,
+    { execute: true },
+  );
+
+  expect(res.dryRun).toBe(false);
+  expect(res.summaryUrl).toContain('issuecomment-1');
+  expect(res.failedThreads).toHaveLength(0);
+  expect(res.postedThreads).toEqual([
+    { path: 'src/a.ts', line: null, level: 'file', url: 'https://github.com/example-org/example-app/pull/42#discussion_r1' },
+  ]);
+  expect(calls.length).toBe(3);
+
+  // 非明確 422 行號拒絕（例如 timeout 或一般 github 錯誤）不可退回檔案層級重送，避免產生雙重未結案 thread。
+  const ambiguousCalls: string[][] = [];
+  const failed = postReviewRound(
+    (args) => {
+      ambiguousCalls.push(args);
+      if (args[0]!.includes('/issues/42/comments')) return { html_url: 'https://github.com/example-org/example-app/pull/42#issuecomment-2' };
+      throw new OperationError('github');
+    },
+    'example-org/example-app',
+    payload,
+    { execute: true },
+  );
+  expect(failed.postedThreads).toEqual([]);
+  expect(failed.failedThreads).toHaveLength(1);
+  expect(ambiguousCalls.length).toBe(2);
+
+  const fileArgs = buildInlineThreadApiArgs({ owner: 'example-org', name: 'example-app' }, payload, payload.findings[0]!, '/tmp/body.md', true);
+  expect(fileArgs).toContain('subject_type=file');
+});

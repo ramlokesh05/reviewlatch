@@ -1,6 +1,6 @@
 /* 檔案用途：驗證放行與失效邊界；所在層：單元測試；主要關聯：gate.ts。 */
 import { describe, expect, test } from 'bun:test';
-import { evaluate, reviewedCommit } from '../../src/gate.ts';
+import { completedCodexSummary, evaluate, reviewedCommit } from '../../src/gate.ts';
 import { parsePolicy } from '../../src/policy.ts';
 import { parseSnapshot } from '../../src/model.ts';
 import { HEAD, policy, snapshot } from '../fixtures.ts';
@@ -37,6 +37,14 @@ describe('review evidence', () => {
   test('does not confuse a reaction or malformed marker with a review', () => {
     expect(reviewedCommit('👍 looks good')).toBeNull();
     expect(reviewedCommit('**Reviewed commit:** `123`')).toBeNull();
+    const validSummary = [
+      '<!-- codex-pull-request-review-summary -->',
+      `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"},"security_review":{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,"status":null}} -->`,
+      '| 📝 **Code Review** | ✅ **Completed** <relative-time datetime="2026-12-26T00:51:41.467300Z">2026-12-26T00:51:41.467300Z</relative-time> | `' + HEAD.slice(0, 7) + '` | PR opened |',
+    ].join('\n');
+    expect(completedCodexSummary(validSummary)?.sha).toBe(HEAD);
+    expect(completedCodexSummary(validSummary.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true'))).toBeNull();
+    expect(completedCodexSummary(validSummary.replace(':v1 ', ':v2 '))).toBeNull();
   });
   test('counts distinct trusted reviewers', () => {
     const s = snapshot(), p = policy(); p.review.logins.push('second-example'); p.review.minimum = 2;
