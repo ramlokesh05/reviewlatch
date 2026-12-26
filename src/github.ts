@@ -3,7 +3,7 @@
 主要關聯：model.ts、gate.ts、delivery.ts；固定 github.com 並以 argv 呼叫，避免 shell 注入。
 */
 import { spawnSync } from 'node:child_process';
-import { array, boolean, InputError, object, parseSnapshot, repository, sha, type Snapshot } from './model.ts';
+import { array, boolean, InputError, integer, object, parseIsoInstant, parseSnapshot, repository, sha, type Snapshot } from './model.ts';
 import { completedCodexSummary, isCodexSummary, reviewedCommit, sameRevision } from './gate.ts';
 import type { Policy } from './policy.ts';
 
@@ -20,17 +20,51 @@ export class OperationError extends Error {
   }
 }
 
-// 僅在 GitHub REST 明確因 HTTP 422 行號／diff hunk 驗證失敗拒收時，才允許退回檔案層級 thread；逾時、5xx 或其他 422（例如 body）不可重試，避免產生重複或幽靈 thread。
-export function isInvalidLineRejection(output: string): boolean {
+const INVALID_LINE_FIELDS = new Set(['line', 'side', 'start_line', 'start_side', 'position']);
+const REST_CHECK_PENDING_STATUSES = new Set(['QUEUED', 'IN_PROGRESS', 'WAITING', 'REQUESTED', 'PENDING']);
+
+function asciiStateUpper(value: unknown): string {
+  // 先驗證純 ASCII 再轉大寫，防止 U+017F (長 s) 經 toUpperCase() 折疊成 ASCII 'SUCCESS'。
+  if (typeof value !== 'string' || !/^[A-Za-z_]+$/.test(value)) throw new OperationError('github');
+  return value.toUpperCase();
+}
+
+// 僅在 GitHub REST 明確因 HTTP 422 行號／diff hunk 驗證失敗拒收時，才允許退回檔案層級 thread；
+// HTTP 422 狀態必須由 output（runGh 的 stderr）確立，結構化 errors[].field JSON 則可來自 gh api 寫入的 stdout responseBody。
+export function isInvalidLineRejection(output: string, responseBody = ''): boolean {
+  if (typeof output !== 'string' || !output.length) return false;
+  // 若標頭行已指出非 422 狀態碼（如 HTTP 500/502），即使回應本文夾帶 "422" 也不可誤判為 422。
+  const headerStatuses = [...output.matchAll(/(?:^|\n)\s*(?:gh:\s*.*?\(HTTP (\d{3})\)|HTTP\/[0-9.]+\s+(\d{3})\b)/gm)]
+    .map((m) => m[1] ?? m[2]);
+  if (headerStatuses.some((code) => code !== '422')) return false;
   const hasHttp422 =
-    /(?:^|\n)\s*gh:\s*.*\(HTTP 422\)/m.test(output) ||
-    /"status"\s*:\s*"?422"?/.test(output) ||
-    /\bHTTP\/[0-9.]+\s+422\b/.test(output);
+    headerStatuses.includes('422') ||
+    /"status"\s*:\s*"?422"?(?=[,}\s]|$)/.test(output);
   if (!hasHttp422) return false;
-  return (
-    /"field"\s*:\s*"(?:line|side|start_line|start_side|position)"/.test(output) ||
-    /\b(?:diff_hunk|diff hunk|pull_request_review_comment\.line|could not be resolved)\b/i.test(output)
-  );
+  const combined = typeof responseBody === 'string' && responseBody.length ? `${output}\n${responseBody}` : output;
+  // 若回應含結構化 errors 陣列或 field 欄位，只認明確指向 line/side/position 的欄位錯誤，避免 body/commit_id 的文字提到 diff_hunk 被誤判。
+  if (/"errors"\s*:/.test(combined) || /"field"\s*:/.test(combined)) {
+    const jsonCandidates = [
+      ...(typeof responseBody === 'string' && responseBody.trim() ? [responseBody.trim()] : []),
+      ...(combined.match(/\{[\s\S]*\}/) ?? []),
+    ];
+    for (const candidate of jsonCandidates) {
+      try {
+        const parsed = JSON.parse(candidate) as { errors?: unknown };
+        if (Array.isArray(parsed.errors)) {
+          return parsed.errors.some((entry) =>
+            entry !== null && typeof entry === 'object'
+            && typeof (entry as { field?: unknown }).field === 'string'
+            && INVALID_LINE_FIELDS.has((entry as { field: string }).field),
+          );
+        }
+      } catch {
+        // 非完整 JSON 時繼續嘗試下一個候選或退回嚴格 field 鍵比對，不掃描自由文字 message。
+      }
+    }
+    return /"field"\s*:\s*"(?:line|side|start_line|start_side|position)"/.test(combined);
+  }
+  return /\b(?:diff_hunk|diff hunk|pull_request_review_comment\.(?:line|side|start_line|start_side|position))\b/i.test(combined);
 }
 
 export function runGh(args: string[]): unknown {
@@ -38,21 +72,27 @@ export function runGh(args: string[]): unknown {
     encoding: 'utf8', timeout: 60_000, maxBuffer: 32 * 1024 * 1024,
     env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat' },
   });
-  // 錯誤內容可能含遠端正文或本機憑證診斷，不原樣貼進公開報告，只在內部辨識可確定為 422 行號驗證失敗的錯誤。
+  // HTTP 422 狀態僅信賴 stderr，避免非 422 錯誤的 stdout 偽造狀態碼；確認為 422 後一併解析 gh api 印在 stdout 的結構化欄位 JSON。
   if (result.error) throw new OperationError('github');
   if (result.status !== 0) {
-    const diagnostic = `${result.stderr ?? ''}\n${result.stdout ?? ''}`;
-    throw new OperationError('github', { invalidLine: isInvalidLineRejection(diagnostic) });
+    throw new OperationError('github', { invalidLine: isInvalidLineRejection(result.stderr ?? '', result.stdout ?? '') });
   }
   try { return JSON.parse(result.stdout); } catch { throw new OperationError('github'); }
 }
-const PR_FIELDS = 'number author { login } state isDraft isCrossRepository headRefOid headRefName baseRefOid baseRefName mergeable mergeStateStatus';
+const PR_FIELDS = 'number author { login } state isDraft isCrossRepository headRefOid headRefName baseRefOid baseRefName mergeable mergeStateStatus mergeCommit { oid }';
 const PR_QUERY = `query($owner:String!,$name:String!,$number:Int!){ repository(owner:$owner,name:$name){ nameWithOwner pullRequest(number:$number){ ${PR_FIELDS} } } }`;
+function matchesRepoAscii(actual: unknown, expected: string): boolean {
+  // 防止 Kelvin 符號等 Unicode 折疊造成 nameWithOwner 誤配。
+  return typeof actual === 'string'
+    && /^[a-zA-Z0-9._/-]+$/.test(actual)
+    && actual.toLowerCase() === expected.toLowerCase();
+}
 function gql(run: Runner, query: string, variables: Record<string, string | number>): Record<string, unknown> {
   const args = ['graphql', '-f', `query=${query}`];
   for (const [key, value] of Object.entries(variables)) args.push(typeof value === 'number' ? '-F' : '-f', `${key}=${value}`);
   const response = object(run(args), 'graphql');
-  if (response.errors) throw new OperationError('github');
+  // GraphQL 規範無錯誤時省略 errors 欄位；即使值為 null/false/0/"" 也代表回應異常。
+  if (Object.hasOwn(response, 'errors') && response.errors !== undefined) throw new OperationError('github');
   return object(response.data, 'graphql.data');
 }
 function variables(repo: string, number: number): { owner: string; name: string; number: number } {
@@ -63,7 +103,7 @@ function variables(repo: string, number: number): { owner: string; name: string;
 export function readRevision(run: Runner, repo: string, number: number): Record<string, unknown> {
   const data = gql(run, PR_QUERY, variables(repo, number));
   const result = object(data.repository, 'repository');
-  if (typeof result.nameWithOwner !== 'string' || result.nameWithOwner.toLowerCase() !== repo.toLowerCase()) throw new OperationError('github');
+  if (!matchesRepoAscii(result.nameWithOwner, repo)) throw new OperationError('github');
   const pr = object(result.pullRequest, 'pullRequest');
   sha(pr.headRefOid, 'headRefOid'); sha(pr.baseRefOid, 'baseRefOid');
   if (pr.number !== number) throw new OperationError('github');
@@ -71,31 +111,117 @@ export function readRevision(run: Runner, repo: string, number: number): Record<
 }
 function restPages(run: Runner, endpoint: string, key?: string): Record<string, unknown>[] {
   const pages = array(run([endpoint, '--paginate', '--slurp']), 'pages');
-  return pages.flatMap((page) => array(key ? object(page, 'page')[key] : page, 'page').map((item) => object(item, 'item')));
+  // --paginate --slurp 至少應回傳一頁（如 [[]]）；空陣列代表回應缺失。
+  if (!pages.length) throw new OperationError('github');
+  const items: Record<string, unknown>[] = [];
+  let expectedTotal: number | null = null;
+  for (const page of pages) {
+    if (key) {
+      const pageObj = object(page, 'page');
+      if (Object.hasOwn(pageObj, 'total_count') && pageObj.total_count !== undefined) {
+        if (typeof pageObj.total_count !== 'number' || !Number.isSafeInteger(pageObj.total_count) || pageObj.total_count < 0) {
+          throw new OperationError('github');
+        }
+        expectedTotal = expectedTotal === null ? pageObj.total_count : Math.max(expectedTotal, pageObj.total_count);
+      }
+      items.push(...array(pageObj[key], 'page').map((item) => object(item, 'item')));
+    } else {
+      items.push(...array(page, 'page').map((item) => object(item, 'item')));
+    }
+  }
+  if (expectedTotal !== null && items.length < expectedTotal) throw new OperationError('github');
+  return items;
 }
-// 每次只查一條 connection，完整分頁；缺游標、重複游標與過量回應都停止，而不是把截斷當成沒有問題。
+// 每次只查一條 connection，完整分頁；缺游標、空白游標、重複游標、跨 repo/PR 或重複節點 ID 都停止。
 function connection(run: Runner, repo: string, number: number, name: string, selection: string): Record<string, unknown>[] {
-  const query = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){ repository(owner:$owner,name:$name){ pullRequest(number:$number){ ${name}(first:100,after:$cursor){ nodes{ ${selection} } pageInfo{hasNextPage endCursor} } } } }`;
+  const query = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){ repository(owner:$owner,name:$name){ nameWithOwner pullRequest(number:$number){ number ${name}(first:100,after:$cursor){ nodes{ ${selection} } pageInfo{hasNextPage endCursor} } } } }`;
   let cursor: string | undefined;
-  const seen = new Set<string>();
+  const seenCursors = new Set<string>();
+  const seenIds = new Set<string>();
   const nodes: Record<string, unknown>[] = [];
   for (let page = 0; page < 100; page++) {
     const vars: Record<string, string | number> = variables(repo, number);
     if (cursor) vars.cursor = cursor;
     const data = gql(run, query, vars);
-    const pr = object(object(data.repository, 'repository').pullRequest, 'pullRequest');
+    const repoObj = object(data.repository, 'repository');
+    if (repoObj.nameWithOwner !== undefined && !matchesRepoAscii(repoObj.nameWithOwner, repo)) throw new OperationError('github');
+    const pr = object(repoObj.pullRequest, 'pullRequest');
+    if (pr.number !== undefined && pr.number !== number) throw new OperationError('github');
     const result = object(pr[name], name);
-    nodes.push(...array(result.nodes, 'nodes').map((n) => object(n, 'node')));
+    for (const rawNode of array(result.nodes, 'nodes')) {
+      const node = object(rawNode, 'node');
+      if (typeof node.id === 'string') {
+        if (seenIds.has(node.id)) throw new OperationError('github');
+        seenIds.add(node.id);
+      }
+      nodes.push(node);
+    }
     const info = object(result.pageInfo, 'pageInfo');
     if (info.hasNextPage === false) return nodes;
-    if (info.hasNextPage !== true || typeof info.endCursor !== 'string' || !info.endCursor || seen.has(info.endCursor)) throw new OperationError('github');
-    cursor = info.endCursor; seen.add(cursor);
+    if (info.hasNextPage !== true || typeof info.endCursor !== 'string' || !info.endCursor.trim() || seenCursors.has(info.endCursor)) {
+      throw new OperationError('github');
+    }
+    cursor = info.endCursor; seenCursors.add(cursor);
   }
   throw new OperationError('github');
+}
+function dedupClassicStatuses(statuses: Record<string, unknown>[]): Array<{ name: string; state: string; appId: null }> {
+  const byContext = new Map<string, { state: string; instant: number | null; id: number | null; conflicted: boolean }>();
+  for (const status of statuses) {
+    if (typeof status.context !== 'string' || !status.context.trim() || typeof status.state !== 'string') {
+      throw new OperationError('github');
+    }
+    const context = status.context;
+    const state = asciiStateUpper(status.state);
+    const id = status.id === undefined || status.id === null ? null : integer(status.id, 'status.id');
+    const hasCreated = status.created_at !== undefined && status.created_at !== null;
+    const instant = hasCreated
+      ? (typeof status.created_at === 'string' ? parseIsoInstant(status.created_at, { allowSubMsNonZero: true }) : null)
+      : null;
+    if (hasCreated && instant === null) throw new OperationError('github');
+    const prev = byContext.get(context);
+    if (!prev) {
+      byContext.set(context, { state, instant, id, conflicted: false });
+      continue;
+    }
+    // GitHub commits/statuses 明確保證由新到舊排序（第一筆最新）；同秒 pending -> success 轉換具有相同秒級 created_at，
+    // 除非亂序輸入帶有更大的 status.id，否則同秒時應保留第一筆最新紀錄，不可誤判為衝突 FAILURE。
+    if (prev.instant === null && instant === null) continue;
+    if (prev.instant === null || instant === null) {
+      byContext.set(context, { state: 'FAILURE', instant: prev.instant ?? instant, id: prev.id ?? id, conflicted: true });
+      continue;
+    }
+    if (instant > prev.instant) {
+      byContext.set(context, { state, instant, id, conflicted: false });
+    } else if (instant === prev.instant) {
+      if ((id === null) !== (prev.id === null) && state !== prev.state) {
+        byContext.set(context, { state: 'FAILURE', instant, id: prev.id ?? id, conflicted: true });
+      } else if (id !== null && prev.id !== null) {
+        if (id > prev.id) {
+          byContext.set(context, { state, instant, id, conflicted: false });
+        } else if (id === prev.id && state !== prev.state) {
+          byContext.set(context, { state: 'FAILURE', instant, id, conflicted: true });
+        }
+      }
+    }
+  }
+  return [...byContext.entries()].map(([name, info]) => ({
+    name, state: info.conflicted ? 'FAILURE' : info.state, appId: null,
+  }));
+}
+function truncateCodePoints(value: string, maxUtf16Len: number): string {
+  // 依 Unicode code point 截斷，避免將 emoji surrogate pair 切半成孤立代理項。
+  let result = '';
+  for (const ch of value) {
+    if (result.length + ch.length > maxUtf16Len) break;
+    result += ch;
+  }
+  return result;
 }
 export function collectSnapshot(run: Runner, repo: string, number: number, policy: Policy): Snapshot {
   const first = readRevision(run, repo, number);
   const head = sha(first.headRefOid, 'headRefOid');
+  const firstCrossRepo = boolean(first.isCrossRepository, 'isCrossRepository');
   const endpoint = `repos/${repository(repo)}`;
   const reviews = restPages(run, `${endpoint}/pulls/${number}/reviews?per_page=100`)
     .filter((r) => r.state !== 'PENDING')
@@ -105,13 +231,36 @@ export function collectSnapshot(run: Runner, repo: string, number: number, polic
     const resolved = new Map<string, string>();
     for (const comment of restPages(run, `${endpoint}/issues/${number}/comments?per_page=100`)) {
       const login = object(comment.user, 'comment.user').login;
-      if (typeof login !== 'string' || !policy.review.logins.includes(login.toLowerCase()) || typeof comment.body !== 'string') continue;
+      if (
+        typeof login !== 'string'
+        || !/^[a-zA-Z0-9][a-zA-Z0-9-]*(?:\[[bB][oO][tT]\])?$/.test(login)
+        || !policy.review.logins.includes(login.toLowerCase())
+        || typeof comment.body !== 'string'
+      ) continue;
       if (isCodexSummary(comment.body)) {
-        // 新版 Codex 摘要若未完成、有未解意見或格式異常則 fail closed，不退回舊正規表示式以免誤採計引用字串。
+        const parseCommentTime = (raw: unknown): number | null => {
+          if (raw === undefined || raw === null) return null;
+          if (typeof raw !== 'string') throw new OperationError('github');
+          const parsed = parseIsoInstant(raw, { allowSubMsNonZero: true });
+          if (parsed === null) throw new OperationError('github');
+          return parsed;
+        };
+        const updatedInstant = parseCommentTime(comment.updated_at);
+        const createdInstant = parseCommentTime(comment.created_at);
+        const refInstant = updatedInstant ?? createdInstant;
+        // 不論摘要是否標示 completed，缺少 created_at 與 updated_at 都無法驗證時間偏差與新舊順序，必須立即 fail closed。
+        if (refInstant === null) throw new OperationError('github');
         const summary = completedCodexSummary(comment.body);
-        if (summary && summary.sha === head) {
-          reviews.push({ login, state: 'COMMENTED', commit: head, body: comment.body, at: summary.at });
+        const isFutureSkewed = summary !== null && (Date.parse(summary.at) > refInstant + 86_400_000);
+        if (summary && !isFutureSkewed) {
+          if (summary.sha === head) {
+            reviews.push({ login, state: 'COMMENTED', commit: head, body: comment.body, at: summary.at });
+          }
+          continue;
         }
+        // 較新的未完成、有未解意見、格式異常或時間異常的 Codex v1 摘要，必須留下失效紀錄以覆寫舊的乾淨摘要（fail closed）。
+        const invalidBody = isFutureSkewed ? '<!-- codex-pull-request-review-summary -->\ninvalid-future-timestamp' : comment.body;
+        reviews.push({ login, state: 'COMMENTED', commit: head, body: invalidBody, at: new Date(refInstant).toISOString() });
         continue;
       }
       const short = reviewedCommit(comment.body);
@@ -123,38 +272,68 @@ export function collectSnapshot(run: Runner, repo: string, number: number, polic
   }
   const threads = connection(run, repo, number, 'reviewThreads', 'id isResolved path');
   const timeline = connection(run, repo, number, 'timelineItems', '__typename ... on BaseRefChangedEvent { createdAt }');
-  const dates = timeline.filter((e) => e.__typename === 'BaseRefChangedEvent').map((e) => String(e.createdAt)).sort();
-  const checks = restPages(run, `${endpoint}/commits/${head}/check-runs?filter=latest&per_page=100`, 'check_runs');
-  const statuses = restPages(run, `${endpoint}/commits/${head}/statuses?per_page=100`);
-  const latestStatuses = new Map<string, Record<string, unknown>>();
-  for (const status of statuses) {
-    const context = String(status.context);
-    if (!latestStatuses.has(context)) latestStatuses.set(context, status);
+  const dateInstants: number[] = [];
+  for (const e of timeline) {
+    if (e.__typename !== 'BaseRefChangedEvent') continue;
+    if (typeof e.createdAt !== 'string') throw new OperationError('github');
+    const instant = parseIsoInstant(e.createdAt, { allowSubMsNonZero: true });
+    if (instant === null) throw new OperationError('github');
+    dateInstants.push(instant);
   }
+  dateInstants.sort((a, b) => a - b);
+  const checks = restPages(run, `${endpoint}/commits/${head}/check-runs?filter=latest&per_page=100`, 'check_runs');
+  for (const c of checks) {
+    if (c.head_sha !== undefined && c.head_sha !== head) throw new OperationError('github');
+  }
+  const statuses = restPages(run, `${endpoint}/commits/${head}/statuses?per_page=100`);
   // fork 的同名分支不是本 repo 的分支，不能把 main 上所有 PR（甚至自己）誤認為下游。
-  const children = boolean(first.isCrossRepository, 'isCrossRepository') ? [] :
+  const children = firstCrossRepo ? [] :
     restPages(run, `${endpoint}/pulls?state=open&base=${encodeURIComponent(String(first.headRefName))}&per_page=100`).filter((c) => c.number !== number);
+  for (const child of children) {
+    if (child.base !== undefined && object(child.base, 'dependent.base').ref !== first.headRefName) {
+      throw new OperationError('github');
+    }
+  }
   const snapshot = parseSnapshot({
     schemaVersion: 1, repository: repo, number, author: object(first.author, 'author').login,
     state: first.state, draft: first.isDraft, head, headBranch: first.headRefName,
     base: first.baseRefOid, baseBranch: first.baseRefName, mergeable: first.mergeable, mergeState: first.mergeStateStatus,
-    lastBaseChange: dates.at(-1) ?? null,
+    lastBaseChange: dateInstants.length ? new Date(dateInstants.at(-1)!).toISOString() : null,
     reviews, threads: threads.map((t) => ({ id: t.id, resolved: t.isResolved, path: t.path })),
     checks: [
-      ...checks.map((c) => ({ name: c.name, state: c.status === 'completed' ? String(c.conclusion).toUpperCase() : 'PENDING', appId: object(c.app, 'check.app').id })),
-      ...[...latestStatuses.values()].map((s) => ({ name: s.context, state: String(s.state).toUpperCase(), appId: null })),
+      ...checks.map((c) => {
+        const statusUpper = asciiStateUpper(c.status);
+        if (statusUpper === 'COMPLETED') {
+          return { name: c.name, state: asciiStateUpper(c.conclusion), appId: integer(object(c.app, 'check.app').id, 'check.app.id') };
+        }
+        if (!REST_CHECK_PENDING_STATUSES.has(statusUpper)) throw new OperationError('github');
+        return { name: c.name, state: 'PENDING', appId: integer(object(c.app, 'check.app').id, 'check.app.id') };
+      }),
+      ...dedupClassicStatuses(statuses),
     ],
     dependents: children.map((c) => c.number),
   });
   const last = readRevision(run, repo, number);
-  if (last.headRefOid !== snapshot.head || last.baseRefOid !== snapshot.base || last.baseRefName !== snapshot.baseBranch || last.state !== snapshot.state || last.isDraft !== snapshot.draft) throw new OperationError('changed');
+  if (
+    last.headRefOid !== snapshot.head
+    || last.baseRefOid !== snapshot.base
+    || last.baseRefName !== snapshot.baseBranch
+    || last.headRefName !== snapshot.headBranch
+    || boolean(last.isCrossRepository, 'isCrossRepository') !== firstCrossRepo
+    || last.mergeStateStatus !== snapshot.mergeState
+    || last.mergeable !== snapshot.mergeable
+    || last.state !== snapshot.state
+    || last.isDraft !== snapshot.draft
+  ) throw new OperationError('changed');
   return snapshot;
 }
 
 export function publishStatus(run: Runner, snapshot: Pick<Snapshot, 'repository' | 'head' | 'number'>, state: 'pending' | 'success' | 'failure' | 'error', description: string): void {
+  const prNumber = integer(snapshot.number, 'number');
+  if (!['pending', 'success', 'failure', 'error'].includes(state)) throw new InputError('state');
   // 每張 PR 一個 context，避免兩張同 head、不同 base 的 PR 互相蓋過結果。
   run([`repos/${repository(snapshot.repository)}/statuses/${sha(snapshot.head, 'head')}`, '--method', 'POST',
-    '-f', `state=${state}`, '-f', `context=reviewlatch/pr-${snapshot.number}`, '-f', `description=${description.slice(0, 140)}`]);
+    '-f', `state=${state}`, '-f', `context=reviewlatch/pr-${prNumber}`, '-f', `description=${truncateCodePoints(description, 140)}`]);
 }
 
 export { sameRevision };
