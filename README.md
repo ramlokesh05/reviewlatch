@@ -4,6 +4,7 @@
 **The deterministic last-mile latch for cross-model AI coding workflows — plus a 30-second read-only X-ray of your merged PRs.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/sunpochin/reviewlatch/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/sunpochin/reviewlatch/actions)
+[![npm](https://img.shields.io/npm/v/reviewlatch?style=flat-square&color=cb3837)](https://www.npmjs.com/package/reviewlatch)
 ![Runtime](https://img.shields.io/badge/node%20%3E%3D18%20%7C%20bun%20%3E%3D1.4.2-zero%20deps-0ea5e9?style=flat-square)
 ![Adversarial](https://img.shields.io/badge/adversarial%20benchmark-326%2F326%20pass%20(0%25%20FP)-10b981?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)
@@ -19,14 +20,14 @@ With [GitHub CLI](https://cli.github.com/) authenticated, inspect your repositor
 </p>
 
 ```sh
-# Run from a local clone today with Bun >=1.4.2:
-bun src/cli.ts audit-history --repo OWNER/REPO --limit 20
+# Zero-install via Node.js >=18 (or bunx):
+npx reviewlatch audit-history --repo OWNER/REPO --limit 20
 
 # Policy-aware audit against your trusted reviewlatch.json rules (recommended when repos use optional conditional workflows):
-bun src/cli.ts audit-history --repo OWNER/REPO --config /trusted/reviewlatch.json --limit 20 --json
+npx reviewlatch audit-history --repo OWNER/REPO --config /trusted/reviewlatch.json --limit 20 --json
 
-# Or zero-install via Node.js >=18 once published to npm:
-# npx reviewlatch audit-history --repo OWNER/REPO --limit 20
+# Or run directly from a local clone with Bun >=1.4.2:
+bun src/cli.ts audit-history --repo OWNER/REPO --limit 20
 ```
 
 Baseline mode (no `--config`) flags unreviewed heads, stale approvals, unresolved threads, and any non-`SUCCESS` check (including `SKIPPED`, `NEUTRAL`, and `PENDING`), while reporting classic commit statuses without a pinned GitHub App ID (`unpinned-checks`).
