@@ -1,4 +1,4 @@
-/* 檔案用途：公開純函式 API；所在層：套件入口；主要關聯：model、policy、gate、review-loop。 */
+/* 檔案用途：公開純函式 API；所在層：套件入口；主要關聯：model、policy、gate、review-loop、history。 */
 export { parseSnapshot, InputError } from './model.ts';
 export type { Snapshot, Review, Check, Thread } from './model.ts';
 export { parsePolicy } from './policy.ts';
@@ -10,6 +10,19 @@ export type { PrState, StatePolicy, StateReason, StateRule } from './readiness.t
 export { checkOutcome, latestChecksByName } from './checks.ts';
 export type { CheckOutcome, CheckRollup } from './checks.ts';
 export {
+  DEFAULT_HISTORY_LIMIT,
+  MAX_HISTORY_LIMIT,
+  parseHistoryBundle,
+  auditHistory,
+} from './history.ts';
+export type {
+  HistoryFindingCode,
+  HistoryFinding,
+  AuditedPullRequest,
+  HistorySummary,
+  HistoryAuditReport,
+} from './history.ts';
+export {
   MAX_AGY_REVIEW_ROUNDS,
   CODEX_MENTION_PATTERN,
   assertNoCodexMention,
@@ -19,6 +32,11 @@ export {
   formatPrSummaryComment,
   formatInlineThreadBody,
   buildInlineThreadApiArgs,
+  parseReviewIssueComments,
+  hasRawAgyReceiptMarker,
+  parseAgyReviewReceipt,
+  deriveReviewLoopState,
+  buildHandoffPlan,
 } from './review-loop.ts';
 export type {
   ReviewSeverity,
@@ -30,4 +48,10 @@ export type {
   NextFixerRole,
   LoopStopDecision,
   AgyReviewReceiptV1,
+  ReviewIssueComment,
+  LoopStopReason,
+  ReviewLoopState,
+  HandoffRelayMode,
+  HandoffIdleReason,
+  HandoffPlan,
 } from './review-loop.ts';
