@@ -7,6 +7,7 @@ import {
   isBlockingFinding,
   validateReviewPayload,
 } from '../../src/review-loop.ts';
+import { OperationError } from '../../src/github.ts';
 import { postReviewRound } from '../../src/review-post.ts';
 import { HEAD, BASE } from '../fixtures.ts';
 
@@ -128,7 +129,7 @@ test('postReviewRound dry-run performs zero writes and execute posts summary + l
     (args) => {
       calls.push(args);
       if (args[0]!.includes('/issues/42/comments')) return { html_url: 'https://github.com/example-org/example-app/pull/42#issuecomment-1' };
-      if (args.some((a) => a.startsWith('line='))) throw new Error('422 line not in diff');
+      if (args.some((a) => a.startsWith('line='))) throw new OperationError('github', { invalidLine: true });
       return { html_url: 'https://github.com/example-org/example-app/pull/42#discussion_r1' };
     },
     'example-org/example-app',
@@ -143,6 +144,22 @@ test('postReviewRound dry-run performs zero writes and execute posts summary + l
     { path: 'src/a.ts', line: null, level: 'file', url: 'https://github.com/example-org/example-app/pull/42#discussion_r1' },
   ]);
   expect(calls.length).toBe(3);
+
+  // 非明確 422 行號拒絕（例如 timeout 或一般 github 錯誤）不可退回檔案層級重送，避免產生雙重未結案 thread。
+  const ambiguousCalls: string[][] = [];
+  const failed = postReviewRound(
+    (args) => {
+      ambiguousCalls.push(args);
+      if (args[0]!.includes('/issues/42/comments')) return { html_url: 'https://github.com/example-org/example-app/pull/42#issuecomment-2' };
+      throw new OperationError('github');
+    },
+    'example-org/example-app',
+    payload,
+    { execute: true },
+  );
+  expect(failed.postedThreads).toEqual([]);
+  expect(failed.failedThreads).toHaveLength(1);
+  expect(ambiguousCalls.length).toBe(2);
 
   const fileArgs = buildInlineThreadApiArgs({ owner: 'example-org', name: 'example-app' }, payload, payload.findings[0]!, '/tmp/body.md', true);
   expect(fileArgs).toContain('subject_type=file');

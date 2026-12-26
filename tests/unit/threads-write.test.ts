@@ -108,3 +108,40 @@ test('mutateReviewThreads executes all resolve mutations BEFORE posting REST rep
   expect(result.replied).toHaveLength(2);
   expect(ops).toEqual(['read', 'resolve:PRRT_1', 'resolve:PRRT_2', 'reply:PRRT_1', 'reply:PRRT_2']);
 });
+
+test('mutateReviewThreads fails closed when resolveReviewThread omits thread resolution proof', () => {
+  const ops: string[] = [];
+  const baseRun = (resolveResp: unknown) => (args: string[]) => {
+    if (args[0] === 'graphql') {
+      const q = args.find((a) => a.startsWith('query=')) ?? '';
+      if (q.includes('reviewThreads(')) {
+        ops.push('read');
+        return threadGraphqlFixture([{ id: 'PRRT_1', isResolved: false, path: 'src/a.ts', commentId: 101 }])(args);
+      }
+      if (q.includes('resolveReviewThread')) {
+        ops.push('resolve');
+        return resolveResp;
+      }
+    }
+    ops.push('reply');
+    return {};
+  };
+
+  expect(() =>
+    mutateReviewThreads(baseRun({ data: { resolveReviewThread: null } }), 'example-org/example-app', 7, {
+      resolveIds: ['PRRT_1'],
+      replyIds: ['PRRT_1'],
+      replyBody: 'Fixed in aaaa1111',
+      execute: true,
+    }),
+  ).toThrow('github');
+  expect(() =>
+    mutateReviewThreads(baseRun({ data: { resolveReviewThread: { thread: { id: 'PRRT_1', isResolved: false } } } }), 'example-org/example-app', 7, {
+      resolveIds: ['PRRT_1'],
+      replyIds: ['PRRT_1'],
+      replyBody: 'Fixed in aaaa1111',
+      execute: true,
+    }),
+  ).toThrow('github');
+  expect(ops).toEqual(['read', 'resolve', 'read', 'resolve']);
+});

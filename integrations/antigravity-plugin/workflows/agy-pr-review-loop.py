@@ -7,6 +7,7 @@
 import json
 import os
 import re
+import tempfile
 
 ALLOWED_MODELS = {"inherit", "pro", "flash", "flash_lite"}
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -147,11 +148,17 @@ async def run_loop(scope):
 3. Determine `high_risk` according to the repository's AGENTS.md rules.
 4. Do NOT edit files, do NOT push, and do NOT merge. Return JSON via finish."""
     else:
-        prep_prompt = f"""Implement the scoped task and open/update a non-Draft PR in {worktree_path} ({repo_slug}).
-1. Read AGENTS.md, TECHNICAL.md index, and {reviewlatch_config} first.
+        target_parts = []
+        if issue_number is not None:
+            target_parts.append(f"Issue #{issue_number} (inspect via `gh issue view {issue_number} --repo {repo_slug}`)")
+        if pr_number is not None:
+            target_parts.append(f"existing PR #{pr_number} (inspect via `gh pr view {pr_number} --repo {repo_slug}`)")
+        target_desc = " and ".join(target_parts)
+        prep_prompt = f"""Implement {target_desc} and open/update a non-Draft PR in {worktree_path} ({repo_slug}).
+1. Fetch and read {target_desc}, AGENTS.md, TECHNICAL.md index, and {reviewlatch_config} first.
 2. Work ONLY inside {worktree_path} on a feature/fix/chore branch based on origin/{base_ref}.
 3. Run the repository's standard tests/typecheck/lint checks.
-4. Commit cleanly, push ONCE to origin, and open a non-Draft PR targeting `{base_ref}`.
+4. Commit cleanly, push ONCE to origin, and open/update a non-Draft PR targeting `{base_ref}`.
 5. Record exact 40-char `head_sha`, `merge_base_sha` (`git merge-base origin/{base_ref} HEAD`), and `high_risk`. Do NOT merge."""
 
     prep = await agent(
@@ -174,9 +181,13 @@ async def run_loop(scope):
     previous_comment_url = None
     rounds_completed = 0
 
+    # 為每次 workflow 執行配置獨立暫存目錄，避免同機平行審查不同 repo 的同名 PR 互蓋 payload 檔。
+    payload_dir = tempfile.mkdtemp(prefix="agy-review-loop-")
+
     for round_idx in range(1, max_rounds + 1):
         phase(f"Round {round_idx}: Independent Review")
         prev_line = f'  "previousCommentUrl": "{previous_comment_url}",' if previous_comment_url else ""
+        payload_path = os.path.join(payload_dir, f"agy-review-pr{active_pr}-r{round_idx}.json")
         review_prompt = f"""Independent clean-context PR review (Round {round_idx}/{max_rounds}) for PR #{active_pr} ({repo_slug}).
 You have NO prior implementation context. Act as an adversarial read-only reviewer in {worktree_path}.
 1. Read AGENTS.md and {reviewlatch_config}.
@@ -184,8 +195,8 @@ You have NO prior implementation context. Act as an adversarial read-only review
 3. Inspect `git -C {worktree_path} diff {merge_base_sha}..{head_sha}` and changed files completely.
 4. Classify findings strictly as P0/P1/impactClass (blocking) vs non-impact P2/P3 (non-blocking).
 5. Never include "@codex" anywhere in any field.
-6. Write payload JSON to `/tmp/agy-review-pr{active_pr}-r{round_idx}.json` matching ReviewRoundPayload schema ({prev_line} highRiskNotice={json.dumps(high_risk)}) and post via:
-   `cd {worktree_path} && bun --no-env-file {reviewlatch_cli} review-post --input /tmp/agy-review-pr{active_pr}-r{round_idx}.json --repo {repo_slug} --execute --json`
+6. Write payload JSON to `{payload_path}` matching ReviewRoundPayload schema ({prev_line} highRiskNotice={json.dumps(high_risk)}) and post via:
+   `cd {worktree_path} && bun --no-env-file {reviewlatch_cli} review-post --input {payload_path} --repo {repo_slug} --execute --json`
    Do NOT modify repo files, resolve threads, or merge. Return JSON via finish."""
 
         rev = await agent(

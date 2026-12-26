@@ -66,6 +66,20 @@ test('resolves abbreviated comment SHAs and rejects a different full commit', ()
   };
   expect(collectSnapshot(run, 'example/project', 7, p).reviews).toEqual([]);
 });
+test('collects completed codex v1 summary comment matching head without extra commit API lookup', () => {
+  const s = snapshot(), p = policy(); p.review.kind = 'codex'; s.reviews = [];
+  const fake = fakeGitHub(s);
+  const body = [
+    '<!-- codex-pull-request-review-summary -->',
+    `<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${HEAD}","has_any_findings":false,"has_unresolved_findings":false,"status":"completed"},"security_review":{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,"status":null}} -->`,
+    `| 📝 **Code Review** | ✅ **Completed** <relative-time datetime="2026-12-26T00:51:41.467300Z">2026-12-26T00:51:41.467300Z</relative-time> | \`${HEAD.slice(0, 7)}\` | PR opened |`,
+  ].join('\n');
+  const run: Runner = (args) => {
+    if (args[0]!.includes('/comments?')) return [[{ user: { login: 'reviewer-example' }, body, created_at: '2026-12-26T00:50:00Z' }]];
+    return fake.run(args);
+  };
+  expect(collectSnapshot(run, 'example/project', 7, p).reviews).toHaveLength(1);
+});
 test('publication is explicitly scoped to this PR and head', () => {
   const fake = fakeGitHub(); publishStatus(fake.run, snapshot(), 'pending', 'Waiting');
   expect(fake.calls[0]).toContain(`repos/example/project/statuses/${HEAD}`);
