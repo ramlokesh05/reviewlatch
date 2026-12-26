@@ -14,14 +14,14 @@
 </p>
 
 ```sh
-# 從本機 clone 直接執行（需 Bun >=1.4.2）：
-bun src/cli.ts audit-history --repo OWNER/REPO --limit 20 --locale zh
+# 透過 Node.js >=18（或 bunx）免安裝直接掃描：
+npx reviewlatch audit-history --repo OWNER/REPO --limit 20 --locale zh
 
 # 套用信任的 reviewlatch.json 政策掃描（適合含有條件式選用工作流的專案）：
-bun src/cli.ts audit-history --repo OWNER/REPO --config /trusted/reviewlatch.json --limit 20 --json
+npx reviewlatch audit-history --repo OWNER/REPO --config /trusted/reviewlatch.json --limit 20 --json
 
-# 或待發佈 npm 後透過 Node.js >=18 零安裝執行：
-# npx reviewlatch audit-history --repo OWNER/REPO --limit 20 --locale zh
+# 或從本機 clone 直接執行（需 Bun >=1.4.2）：
+bun src/cli.ts audit-history --repo OWNER/REPO --limit 20 --locale zh
 ```
 
 無設定檔的基線模式會把所有非 `SUCCESS`（含 `SKIPPED`／`NEUTRAL`／`PENDING`）檢查視為缺口；經典 Commit Status（無 GitHub App ID）則會彙報為 `unpinned-checks` 來源警示。
