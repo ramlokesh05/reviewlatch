@@ -1,0 +1,70 @@
+---
+name: agy-pr-review-loop
+description: Use Antigravity multi-model subagents or workflow orchestration to implement, independently review on GitHub PR via ReviewLatch CLI, auto-fix P0/P1/impact-class findings up to 3 rounds, and merge safely using project reviewlatch.json policy.
+---
+
+<!--
+檔案用途：跨專案通用的 Antigravity 多模型 PR 獨立審查與 ReviewLatch 安全合併工作流。
+所在層：Antigravity Plugin Skill；不綁定任何特定專案名稱、預設分支或風險領域詞彙。
+主要關聯：plugin.json、workflows/agy-pr-review-loop.py、reviewlatch CLI (src/cli.ts)。
+-->
+
+# AGY Multi-Model PR Review Loop (Project-Agnostic)
+
+Read the target repository's `AGENTS.md` and `reviewlatch.json` (or `.reviewlatch.json`) first to learn its `baseBranches`, `releaseBranches`, `requiredChecks`, `review.kind` (`approval` or `codex`), and `mergeMethod`.
+This skill runs an end-to-end **Implement -> Independent Review -> Auto-Fix -> Re-Review -> Safe Merge** loop backed by the shared `reviewlatch` CLI (`review-post`, `threads`, `status`, `merge`).
+
+## Hard Guardrails
+
+1. **Follow project rules & branch model**: Never hardcode `staging` or `main`. Use the project's `reviewlatch.json` `baseBranches` (typically `main` or `staging`) and `AGENTS.md` branch/worktree rules. Never edit directly in a dirty shared primary checkout; use an isolated branch or worktree.
+2. **Clean-context independent review**: Every review round MUST spawn a brand-new read-only subagent (`TypeName: "research"`, `Model: "pro"` or stronger when appropriate) with **zero implementation chat history**.
+3. **Keep `review-post` free of `@codex` mentions**: Post AGY review summaries and blocking inline threads with `reviewlatch` (`review-post --input <payload.json> --repo <OWNER/REPO> --execute --json`, or the repo's `bun run agy:review-post` wrapper). Never include `@codex` inside AGY review payloads or thread replies.
+4. **Blocking definition & 3-round stop-loss**: Only `P0`, `P1`, or `impactClass: true` findings open inline review threads and trigger auto-fix. Non-impact `P2`/`P3` items stay in the summary (or are resolved with `accepted-tradeoff: <reason>` if already threaded) and must not trigger endless loops. Hard cap: **3 rounds max**.
+5. **Two-failure escalation & no blind fixes**: From Round 2 onward, escalate the fixer model. If a finding is disputed, reply with evidence (`threads <N> --reply-ids ... --reply ... --execute`) and stop for owner decision.
+6. **Strict thread closure order**: Always resolve review threads **before** posting REST replies (built into `reviewlatch threads --resolve ... --reply ... --execute`), so GitHub thread gates see the resolved state.
+7. **Merge only after green gates & explicit authorization**: Wait asynchronously (`schedule`, never shell `sleep`) until CI checks, trusted review evidence (including external bot review if `review.kind === "codex"`), and unresolved threads (`0`) are all green. Merge **only** via `reviewlatch merge <N> --repo <OWNER/REPO> --config <config> --execute --expect-head <40-char SHA>` (or the repo's `bun run pr:merge` wrapper), never `--auto` or raw `gh pr merge` without head lock. Pass `--release` only when targeting a configured `releaseBranches` branch with explicit owner authorization.
+
+---
+
+## Route A: Coordinator + `invoke_subagent` (Interactive Default)
+
+1. **Preflight & Implement**:
+   - Read `AGENTS.md`, `TECHNICAL.md`, and `reviewlatch.json`.
+   - Implement in an isolated branch/worktree based on `origin/<baseBranch>`, run repo checks (e.g. `bun run check` / unit tests / lint / typecheck), commit cleanly, push once, and open a non-Draft PR targeting `<baseBranch>`.
+2. **Independent Review Loop (`round = 1..3`)**:
+   - Spawn a fresh read-only `"research"` subagent verifying `git rev-parse HEAD`, `git merge-base origin/<baseBranch> HEAD`, full diff, and changed files against `AGENTS.md`.
+   - Have it emit JSON matching `ReviewRoundPayload` (`src/review-loop.ts` schema) and post via `review-post --input /tmp/agy-review-pr<N>-r<round>.json --repo <OWNER/REPO> --execute --json` (preview without `--execute` first if unsure).
+   - **Stop loop if**: `blockingCount === 0` (`clean`), `round >= 3` (`stop_loss`), or `failedThreads.length > 0`.
+   - **Auto-Fix**: Fix verified blocking findings locally, run checks, push once per round, and resolve+reply to verified threads using `reviewlatch threads <N> --repo <OWNER/REPO> --resolve <IDs> --reply "Fixed in <short-sha>: ..." --execute`.
+3. **Wait for Gates & Safe Merge**:
+   - Verify any external bot threads (if `review.kind === "codex"`) are also resolved (`0` unresolved threads total).
+   - Wait asynchronously via `schedule` until `reviewlatch status <N> --repo <OWNER/REPO> --config <config> --json` (and `gh pr checks <N>`) report ready / all required checks green.
+   - If the repository policy & user instructions authorize merging, run `reviewlatch merge <N> --repo <OWNER/REPO> --config <config> --execute --expect-head <HEAD_SHA>` (or `bun run pr:merge`). Otherwise stop cleanly at the green PR and report the URL.
+
+---
+
+## Route B: Scripted Loop via `run_workflow`
+
+Use `workflows/agy-pr-review-loop.py` inside this plugin when running a scripted `with_budget(...)` workflow:
+
+```python
+run_workflow(
+    ScriptPath="~/.gemini/config/plugins/agy-pr-review-loop/workflows/agy-pr-review-loop.py",
+    Description="Project-agnostic AGY PR review and auto-fix loop",
+    Args={
+        "pr_number": 42,
+        "worktree_path": "/abs/path/to/isolated-worktree",
+        "repo_slug": "OWNER/REPO",
+        "base_ref": "main",                  # matches project reviewlatch.json baseBranches[0]
+        "reviewlatch_cli": "vendor/reviewlatch/src/cli.ts",
+        "reviewlatch_config": "reviewlatch.json",
+        "implementer_model": "inherit",
+        "reviewer_model": "pro",
+        "escalated_fixer_model": "pro",
+        "max_rounds": 3,
+        "max_tokens": 600000,
+        "max_seconds": 1800,
+        "skip_implement": True,
+    },
+)
+```

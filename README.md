@@ -64,6 +64,8 @@ Use the [composite action](action.yml) with a trusted checkout and pinned versio
 
 The [agent workflow](docs/agent-workflow.md) includes a portable instruction block: small tracked task → isolated implementation → focused validation → independent review → verified feedback resolution → fresh evidence → authorized merge. It works as an instruction pattern for Claude, Codex, Gemini, or a human; it does not depend on installing a particular skill or plugin.
 
+For multi-model review orchestration, `review-post` and explicit `threads --resolve / --reply` mutations are built into `src/cli.ts` (dry-run by default; require `--execute` to write), alongside an optional project-agnostic [Antigravity plugin](integrations/antigravity-plugin/README.md).
+
 ## Status
 
 Version `0.2.0` adds a [composable pure API](docs/library.md) for integrations that keep their own delivery policy. Tests use synthetic GitHub responses and offline fixtures, including pagination and merge races. A real authenticated merge is not part of the automated test suite. Read [TECHNICAL.md](TECHNICAL.md) before extending the adapter.
