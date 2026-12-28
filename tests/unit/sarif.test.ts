@@ -26,8 +26,10 @@ function mergedSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
 }
 
 test('REVIEWLATCH_VERSION matches package.json version', () => {
-  const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
-  expect(REVIEWLATCH_VERSION).toBe(pkg.version);
+  const pkg: unknown = JSON.parse(readFileSync('package.json', 'utf8'));
+  // 直接縮小 JSON.parse 回傳的 unknown 型別，避免型別斷言。
+  const version = typeof pkg === 'object' && pkg !== null && 'version' in pkg && typeof pkg.version === 'string' ? pkg.version : undefined;
+  expect(REVIEWLATCH_VERSION).toBe(version);
 });
 
 test('auditHistoryToSarif handles empty and clean merged history', () => {
