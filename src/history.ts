@@ -379,6 +379,11 @@ function sanitizeSarifText(value: string): string {
     .trim();
 }
 
+function escapeSarifBraces(value: string): string {
+  // 依 SARIF 2.1.0 §3.11.5 成對跳脫字面大括號，避免無 arguments 的 message.text 被誤判為佔位符；properties 仍保留未跳脫的已消毒原值。
+  return value.replace(/[{}]/g, (ch) => ch + ch);
+}
+
 export function auditHistoryToSarif(report: HistoryAuditReport): SarifLog {
   const safeRepo = report.repository ? sanitizeSarifText(report.repository) : '';
   const rules: SarifRule[] = Object.values(SARIF_RULE_SPECS).map((spec) => ({
@@ -418,7 +423,7 @@ export function auditHistoryToSarif(report: HistoryAuditReport): SarifLog {
         ruleId: spec.id,
         level: spec.level,
         message: {
-          text: `${logicalName} (${safeHead} -> ${safeBase}): ${spec.shortDescription}${detailSuffix}`,
+          text: escapeSarifBraces(`${logicalName} (${safeHead} -> ${safeBase}): ${spec.shortDescription}${detailSuffix}`),
         },
         locations: [location],
         properties: {
@@ -438,7 +443,7 @@ export function auditHistoryToSarif(report: HistoryAuditReport): SarifLog {
         ruleId: spec.id,
         level: spec.level,
         message: {
-          text: `${logicalName} (${safeHead} -> ${safeBase}): ${spec.shortDescription}`,
+          text: escapeSarifBraces(`${logicalName} (${safeHead} -> ${safeBase}): ${spec.shortDescription}`),
         },
         locations: [location],
         properties: {

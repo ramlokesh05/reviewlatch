@@ -102,6 +102,66 @@ test('auditHistoryToSarif maps every finding class, unpinnedChecks telemetry, an
   expect(byRule('RL005')[0]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe('example/project/pull/202');
 });
 
+test('auditHistoryToSarif escapes literal braces in message.text while preserving sanitized properties', () => {
+  const report = auditHistory([
+    mergedSnapshot({
+      number: 204,
+      baseBranch: 'release/{0}',
+      checks: [
+        { name: 'build ({0})', state: 'FAILURE', appId: 15368 },
+        { name: 'legacy-ci', state: 'SUCCESS', appId: null },
+      ],
+    }),
+  ], {
+    ...policy(),
+    requiredChecks: [{ name: 'build ({0})', appId: 15368 }],
+  });
+
+  const sarif = auditHistoryToSarif(report);
+  const results = sarif.runs[0]!.results;
+  const baseResult = results.find((r) => r.ruleId === 'RL005');
+  const checkResult = results.find((r) => r.ruleId === 'RL007');
+  const unpinnedResult = results.find((r) => r.ruleId === 'RL008');
+
+  expect(baseResult?.message.text).toBe(
+    `PR #204 (${HEAD.slice(0, 10)} -> release/{{0}}): Merged into a branch outside policy baseBranches. (release/{{0}})`,
+  );
+  expect(baseResult?.properties.baseBranch).toBe('release/{0}');
+  expect(baseResult?.properties.detail).toBe('release/{0}');
+
+  expect(checkResult?.message.text).toBe(
+    `PR #204 (${HEAD.slice(0, 10)} -> release/{{0}}): Required or baseline CI check did not finish in SUCCESS state. (build ({{0}}))`,
+  );
+  expect(checkResult?.properties.baseBranch).toBe('release/{0}');
+  expect(checkResult?.properties.detail).toBe('build ({0})');
+
+  expect(unpinnedResult?.message.text).toBe(
+    `PR #204 (${HEAD.slice(0, 10)} -> release/{{0}}): PR relied on classic commit statuses or checks without a pinned GitHub App ID.`,
+  );
+  expect(unpinnedResult?.properties.baseBranch).toBe('release/{0}');
+
+  // 確認直接呼叫 auditHistoryToSarif 時，head 在 slice(0, 10) 邊界截斷前的大括號仍會完整成對跳脫。
+  const directSarif = auditHistoryToSarif({
+    ...report,
+    pullRequests: [
+      {
+        ...report.pullRequests[0]!,
+        head: 'abcdefghi{0}tail',
+        baseBranch: 'topic/{{a}}',
+        findings: [{ code: 'checkMissing', detail: 'lint ({1})' }],
+        unpinnedChecks: false,
+      },
+    ],
+  });
+  const directResult = directSarif.runs[0]!.results[0];
+  expect(directResult?.message.text).toBe(
+    'PR #204 (abcdefghi{{ -> topic/{{{{a}}}}): Required CI check or pinned app evidence was missing at merge. (lint ({{1}}))',
+  );
+  expect(directResult?.properties.head).toBe('abcdefghi{0}tail');
+  expect(directResult?.properties.baseBranch).toBe('topic/{{a}}');
+  expect(directResult?.properties.detail).toBe('lint ({1})');
+});
+
 test('CLI audit-history --format sarif preserves exit codes 0/1/2 and rejects invalid combinations', () => {
   const sarifOut: string[] = [];
   expect(
