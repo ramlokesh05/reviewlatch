@@ -314,6 +314,7 @@ def build_review_prompt(
             )
         # 將跨廠商唯讀複審排在寫入 payload 與 review-post --execute 之前，避免 subagent 執行完 finish 後直接跳過。
         # Claude CLI 未提供 OS 級 sandbox，故以 --disallowedTools 禁用 Bash 與寫入工具並透過 stdin 傳入 diff。
+        # 明確限定只禁止機器人提及與斜線指令而非整段子字串，避免審查者誤避開精確檔案路徑並與後續規則及 payload 驗證器一致。
         cross_vendor_block = f"""
 4. Cross-vendor second opinion is ENABLED (`{order_desc}`, excluding fixer vendor `{fixer_vendor}`):
    - Obtain a strictly READ-ONLY independent review following `{order_desc}` (never edit files, commit, push, or trigger GitHub bot mention comments):
@@ -321,7 +322,7 @@ def build_review_prompt(
      - `claude` (Anthropic Claude): run `cd {q_wt} && git diff {merge_base_sha}..{head_sha} | claude -p --permission-mode plan --no-session-persistence --disallowedTools Edit,Write,NotebookEdit,Bash --strict-mcp-config "Review PR #{active_pr} diff from stdin against AGENTS.md and list blocking P0/P1/impactClass vs non-impact P2/P3 findings."`.
      - `gemini` / `alternate` / `self`: perform the full clean-context review in this zero-history reviewer context (or another model tier).
    - If a vendor fails due to quota/rate limit (`429`, `quota`, `rate limit`, `usage limit`, `capacity`, `credit balance`) or CLI unavailability, immediately fall back to the next entry in `{order_desc}` ({fallback_tail}).{fail_closed_rule}
-   - Record the actual reviewer vendor/model in `ReviewRoundPayload.reviewerModel`, any fallback reason in `ReviewRoundPayload.limitations`, and echo both in `REVIEW_SCHEMA.summary` (never add `summary` to `payload_path` and never include `@codex`, `/gemini`, or `@coderabbitai` anywhere)."""
+   - Record the actual reviewer vendor/model in `ReviewRoundPayload.reviewerModel`, any fallback reason in `ReviewRoundPayload.limitations`, and echo both in `REVIEW_SCHEMA.summary` (never add `summary` to `payload_path` and never include `@codex` mentions, `/gemini` commands, or `@coderabbitai` mentions anywhere; keep exact file paths like `src/gemini/client.ts` allowed)."""
         classify_step_num = 5
         no_mention_step_num = 6
         post_step_num = 7

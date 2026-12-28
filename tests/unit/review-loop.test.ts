@@ -286,6 +286,9 @@ assert shlex.quote(special_wt) not in claude_line.split("claude -p", 1)[1]
 assert "7. Unless Step 4 failed closed without a reviewer" in prompt_fail_closed
 assert prompt_fail_closed.index("4. Cross-vendor") < prompt_fail_closed.index("7. Unless Step 4")
 assert prompt_fail_closed.index("7. Unless Step 4") < prompt_fail_closed.index("Return REVIEW_SCHEMA JSON via finish.")
+# 確保跨廠商提示明確限定只擋機器人提及與斜線指令，避免誤禁含 gemini 的精確檔案路徑。
+assert "\`@codex\` mentions, \`/gemini\` commands, or \`@coderabbitai\` mentions" in prompt_fail_closed
+assert "src/gemini/client.ts" in prompt_fail_closed
 
 prompt_disabled = build_review_prompt(
     active_pr=7, q_repo="example-org/example-app", q_wt=shlex.quote(special_wt),
