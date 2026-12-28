@@ -22,7 +22,7 @@ Unknown policy keys and missing fields are errors. `requiredChecks[].appId` must
 
 `gemini` targets bots such as `gemini-code-assist[bot]` that submit `COMMENTED` pull request reviews without a `**Reviewed commit:**` marker. It fails closed: the trusted reviewer's latest review on the exact current `head` (after `lastBaseChange`) must start with `## Code Review`, carry no quota/failure error message, and have **0 inline pull request review comments** (`inlineCommentCount === 0`) as well as 0 unresolved review threads. Any review with inline comments, missing review/comment correlation IDs, or missing `inlineCommentCount` is rejected.
 
-`review-post` and `threads` mutation inputs also block accidental `@codex` mentions and `/gemini` bot slash commands (such as `/gemini review`, `/gemini summary`, `/gemini help`, or standalone `/gemini`) so independent review comments and thread replies do not unexpectedly trigger GitHub bot reruns.
+`review-post` and `threads` mutation inputs also block accidental `@codex` mentions, `/gemini` bot slash commands (such as `/gemini review`, `/gemini summary`, `/gemini help`, or standalone `/gemini`), and `@coderabbitai` mentions so independent review comments and thread replies do not unexpectedly trigger GitHub bot reruns.
 
 Keep policy outside an untrusted PR checkout. A contributor who can replace the policy or the executable can replace the decision. Protect policy changes with CODEOWNERS/review rules appropriate to your team. This toolkit does not install repository rules automatically.
 

@@ -136,6 +136,7 @@ export const MAX_AGY_REVIEW_ROUNDS = 3;
 // 禁止在獨立審查留言中提及外部 bot 觸發字樣，避免意外消耗額外額度。
 export const CODEX_MENTION_PATTERN = /@codex\b/i;
 export const GEMINI_COMMAND_PATTERN = /(?:^|[\s(>])\/gemini(?:\s+(?:review|summary|help)\b|$)/i;
+export const CODERABBIT_MENTION_PATTERN = /@coderabbitai\b/i;
 
 const VALID_SEVERITIES: ReadonlySet<string> = new Set(['P0', 'P1', 'P2', 'P3']);
 const VALID_CONTEXTS: ReadonlySet<string> = new Set(['clean-subagent', 'workflow-agent']);
@@ -149,7 +150,7 @@ const CONFUSABLE_MAP: Readonly<Record<string, string>> = {
   '\u043e': 'o', '\u041e': 'o', '\u0440': 'p', '\u0420': 'p', '\u0445': 'x', '\u0425': 'x',
   '\u0501': 'd', '\u03bf': 'o', '\u039f': 'o', '\u03b1': 'a', '\u03b5': 'e',
   '\u0456': 'i', '\u0406': 'i', '\u03b9': 'i', '\u0261': 'g', '\u043c': 'm', '\u041c': 'm',
-  '\u0578': 'n', '\u03bd': 'n',
+  '\u0578': 'n', '\u03bd': 'n', '\u0412': 'b', '\u0392': 'b', '\u0422': 't', '\u03a4': 't', '\u0442': 't',
 };
 const MAX_FIELD_CHARS = 65_536;
 
@@ -206,6 +207,17 @@ export function assertNoGeminiCommand(text: string, fieldName: string): void {
   }
 }
 
+export function assertNoCodeRabbitMention(text: string, fieldName: string): void {
+  if (typeof text !== 'string') throw new InputError(fieldName);
+  // 防止在審查留言、摘要或交接提示誤提 @coderabbitai，避免意外觸發 CodeRabbit 重審、指令或額外額度消耗。
+  const withoutComments = normalizeCandidateForCodexCheck(text.replace(/<!--[\s\S]*?(?:-->|$)/g, ''));
+  const withCommentBodies = normalizeCandidateForCodexCheck(text.replace(/<!--|-->/g, ''));
+  // 比照 @codex 移除尾端 \b 邊界，攔截 @coderabbitai_resolve 與 @coderabbitai[bot]，同時放行 .coderabbit.yaml、coderabbitai[bot] 與 https://coderabbit.ai。
+  if (/@coderabbitai/i.test(withoutComments) || /@coderabbitai/i.test(withCommentBodies)) {
+    throw new InputError(`coderabbitMention:${fieldName}`);
+  }
+}
+
 export function isBlockingFinding(finding: ReviewFinding): boolean {
   return finding.severity === 'P0' || finding.severity === 'P1' || finding.impactClass;
 }
@@ -217,6 +229,7 @@ function requireNonEmptyString(value: unknown, fieldName: string): string {
   const trimmed = value.trim();
   assertNoCodexMention(trimmed, fieldName);
   assertNoGeminiCommand(trimmed, fieldName);
+  assertNoCodeRabbitMention(trimmed, fieldName);
   return trimmed;
 }
 
@@ -315,6 +328,7 @@ function validateGithubHttpsUrl(raw: unknown, fieldName: string): string {
   try { decoded = decodeURIComponent(urlText); } catch { throw new InputError(fieldName); }
   assertNoCodexMention(decoded, fieldName);
   assertNoGeminiCommand(decoded, fieldName);
+  assertNoCodeRabbitMention(decoded, fieldName);
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(urlText);
@@ -606,6 +620,7 @@ export function formatPrSummaryComment(payload: ReviewRoundPayload): string {
   const output = lines.join('\n');
   assertNoCodexMention(output, 'summaryComment');
   assertNoGeminiCommand(output, 'summaryComment');
+  assertNoCodeRabbitMention(output, 'summaryComment');
   return output;
 }
 
@@ -628,6 +643,7 @@ export function formatInlineThreadBody(
   const output = lines.join('\n');
   assertNoCodexMention(output, 'inlineThreadBody');
   assertNoGeminiCommand(output, 'inlineThreadBody');
+  assertNoCodeRabbitMention(output, 'inlineThreadBody');
   return output;
 }
 
@@ -1069,6 +1085,7 @@ export function buildHandoffPlan(input: {
     const wt = requireNonEmptyString(input.worktreePath, 'worktreePath');
     if (hasInvisibleChars(wt) || /[\u0000-\u001f\u007f]/.test(wt)) throw new InputError('worktreePath');
     assertNoCodexMention(wt, 'worktreePath');
+    assertNoCodeRabbitMention(wt, 'worktreePath');
     worktreePath = wt;
   }
 
@@ -1154,6 +1171,7 @@ export function buildHandoffPlan(input: {
   ];
   const anchorMarkdown = anchorLines.join('\n');
   assertNoCodexMention(anchorMarkdown, 'anchorMarkdown');
+  assertNoCodeRabbitMention(anchorMarkdown, 'anchorMarkdown');
 
   let continuePrompt: string | null = null;
   if (relayMode === 'continue') {
@@ -1168,6 +1186,7 @@ export function buildHandoffPlan(input: {
       continuePrompt = `Resume authorized PR review loop on ${safeRepo} PR #${snapshot.number} at HEAD ${snapshot.head}: run clean-context Round ${loopState.nextRound}/${loopState.maxRounds} independent review${prevPart} and post via review-post --input <file> --execute. Stop at round ${loopState.maxRounds} or green delivery check; do not merge without explicit owner authorization.`;
     }
     assertNoCodexMention(continuePrompt, 'continuePrompt');
+    assertNoCodeRabbitMention(continuePrompt, 'continuePrompt');
   }
 
   return {

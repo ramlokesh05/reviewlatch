@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import { main } from '../../src/cli.ts';
 import {
+  assertNoCodeRabbitMention,
   assertNoGeminiCommand,
   buildHandoffPlan,
   buildInlineThreadApiArgs,
@@ -441,6 +442,47 @@ test('assertNoGeminiCommand blocks /gemini slash commands while allowing benign 
     'Fixed in abcdef1: verified with gemini-code-assist checks.',
   ]) {
     expect(() => assertNoGeminiCommand(benign, 'detail')).not.toThrow();
+    expect(() => validateReplyBody(benign)).not.toThrow();
+  }
+});
+
+test('assertNoCodeRabbitMention blocks @coderabbitai mentions across review, reply, and handoff paths while allowing benign strings', () => {
+  for (const mention of [
+    '@coderabbitai',
+    '@coderabbitai review',
+    '@coderabbitai[bot]',
+    '@coderabbitai_resolve',
+    '@<!-- x -->coderabbitai',
+    '<!-- @coderabbitai review -->',
+    '&#64;coderabbitai',
+    '&commat;coderabbitai',
+    '@ \tcoderabbitai',
+    '@\u0441\u043eder\u0430bb\u0456\u0442\u0430\u0456',
+    '*@coderabbitai*',
+  ]) {
+    expect(() => assertNoCodeRabbitMention(mention, 'detail')).toThrow('coderabbitMention:detail');
+  }
+  expect(() => validateReviewPayload(basePayload({ baseRef: '@coderabbitai review' }))).toThrow('coderabbitMention:baseRef');
+  expect(() => validateReviewPayload(basePayload({
+    round: 2,
+    previousCommentUrl: 'https://github.com/example/project/pull/42#%40coderabbitai',
+  }))).toThrow('coderabbitMention:previousCommentUrl');
+  expect(() => validateReplyBody('Fixed in abcdef1\n@coderabbitai resolve')).toThrow('coderabbitMention:reply');
+  expect(() => buildHandoffPlan({
+    snapshot: snapshot(),
+    comments: [],
+    worktreePath: '/tmp/@coderabbitai',
+  })).toThrow('coderabbitMention:worktreePath');
+
+  for (const benign of [
+    '.coderabbit.yaml',
+    'coderabbitai[bot]',
+    'https://coderabbit.ai',
+    'coderabbit-docs.md',
+    'owner@example.com',
+    'Fixed in abcdef1: verified CodeRabbit feedback.',
+  ]) {
+    expect(() => assertNoCodeRabbitMention(benign, 'detail')).not.toThrow();
     expect(() => validateReplyBody(benign)).not.toThrow();
   }
 });
