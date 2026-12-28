@@ -31,8 +31,17 @@ Thank you for helping tighten the last mile of AI-assisted delivery! ReviewLatch
 3. **Output Formats (`src/cli.ts`)**: Add `--format markdown` (for `$GITHUB_STEP_SUMMARY`) or SARIF output without breaking `--json` schema `1`.
 4. **Adversarial Bypass Challenge**: Try to break the pure decision core with a new purely synthetic exploit vector in `tests/unit/adversarial-benchmark.test.ts` — use the [Adversarial Bypass Challenge](.github/ISSUE_TEMPLATE/adversarial-bypass-challenge.yml) issue form or open a PR with the failing test case.
 
+## AI-Assisted Contributions
+
+**AI-assisted PRs must be disclosed, verified locally, and scoped to an agreed issue.**
+
+- Disclose which AI tools or models were used in your PR description.
+- Run `bun run test` and `bun run smoke:node` locally on your final commit and include the exact command results (never submit unverified generated code).
+- Keep changes tightly scoped to an agreed issue—avoid drive-by refactors, speculative abstractions, or unrequested edits.
+
 ## Pull Request Checklist
 
 - [ ] Work on a feature branch off `main`.
 - [ ] Run `bun run test` and `bun run smoke:node` after your final edit.
 - [ ] Explain **why** in your PR description and summarize what tests ran.
+- [ ] Disclose any AI assistance and confirm the PR is scoped to an agreed issue.
