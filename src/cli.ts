@@ -17,7 +17,7 @@ import {
   runGh,
   type Runner,
 } from './github.ts';
-import { auditHistory, MAX_HISTORY_LIMIT, parseHistoryBundle } from './history.ts';
+import { auditHistory, auditHistoryToSarif, MAX_HISTORY_LIMIT, parseHistoryBundle } from './history.ts';
 import { mergePullRequest } from './delivery.ts';
 import { InputError, integer, parseSnapshot, parseStrictJson, repository, sha } from './model.ts';
 import { parsePolicy } from './policy.ts';
@@ -29,7 +29,7 @@ import { mutateReviewThreads } from './threads-write.ts';
 const MAX_JSON_FILE_BYTES = 1_048_576;
 const MAX_BODY_FILE_BYTES = 65_536;
 const VALUE_FLAGS = new Set([
-  '--config', '--repo', '--snapshot', '--snapshots', '--limit', '--locale', '--expect-head',
+  '--config', '--repo', '--snapshot', '--snapshots', '--limit', '--locale', '--expect-head', '--format',
   '--input', '--resolve', '--reply-ids', '--reply', '--body-file',
   '--comments', '--disputed', '--anchor-out', '--prompt-out',
 ]);
@@ -53,6 +53,7 @@ type Args = {
   reply?: string;
   bodyFile?: string;
   json: boolean;
+  format?: 'sarif';
   locale: Locale;
   execute: boolean;
   publish: boolean;
@@ -162,6 +163,10 @@ export function parseArgs(argv: string[]): Args | null {
       if (key === '--reply') result.reply = value;
       if (key === '--body-file') result.bodyFile = value;
       if (key === '--expect-head') result.expectedHead = sha(value, 'expect-head');
+      if (key === '--format') {
+        if (value !== 'sarif') throw new InputError('format');
+        result.format = value;
+      }
       if (key === '--locale') {
         if (!['en', 'zh', 'id'].includes(value)) throw new InputError('locale');
         result.locale = value as Locale;
@@ -169,6 +174,7 @@ export function parseArgs(argv: string[]): Args | null {
     } else throw new InputError('argument');
   }
 
+  if (result.format && (result.json || result.command !== 'audit-history')) throw new InputError('format');
   const hasThreadMutation = result.resolveIds.length > 0 || result.replyIds.length > 0 || result.reply !== undefined || result.bodyFile !== undefined;
   if (result.reply !== undefined && result.bodyFile !== undefined) throw new InputError('reply');
   if (result.command !== 'threads' && hasThreadMutation) throw new InputError('threadsMutation');
@@ -340,6 +346,8 @@ export function main(argv: string[], run: Runner = runGh, write: (line: string) 
       const report = auditHistory(snapshots, policy);
       if (args.json) {
         write(JSON.stringify({ schemaVersion: 1, ...report }));
+      } else if (args.format === 'sarif') {
+        write(JSON.stringify(auditHistoryToSarif(report)));
       } else {
         const modeLabel = text(report.mode === 'policy' ? 'historyModePolicy' : 'historyModeBaseline', locale);
         const repoPrefix = safeTerminal(report.repository ?? args.repo);

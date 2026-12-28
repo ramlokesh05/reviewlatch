@@ -12,8 +12,11 @@ export type { CheckOutcome, CheckRollup } from './checks.ts';
 export {
   DEFAULT_HISTORY_LIMIT,
   MAX_HISTORY_LIMIT,
+  REVIEWLATCH_VERSION,
+  SARIF_SCHEMA_URI,
   parseHistoryBundle,
   auditHistory,
+  auditHistoryToSarif,
 } from './history.ts';
 export type {
   HistoryFindingCode,
@@ -21,6 +24,10 @@ export type {
   AuditedPullRequest,
   HistorySummary,
   HistoryAuditReport,
+  SarifLevel,
+  SarifRule,
+  SarifResult,
+  SarifLog,
 } from './history.ts';
 export {
   MAX_AGY_REVIEW_ROUNDS,
