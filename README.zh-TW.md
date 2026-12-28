@@ -54,7 +54,7 @@ bun run demo:audit -- --locale zh
 bun run test
 ```
 
-第一份為可合併範例（exit `0`）；第二份為過期審查、第三份為離線歷史審計範例（皆為 exit `1`）；輸入或 API 錯誤回傳 `2`。支援 `--locale en` / `zh` / `id` 三語與 `--json`。
+第一份為可合併範例（exit `0`）；第二份為過期審查、第三份為離線歷史審計範例（皆為 exit `1`）；輸入或 API 錯誤回傳 `2`。支援 `--locale en` / `zh` / `id` / `ja` / `ko` / `es` 六語與 `--json`。
 
 ## 貼進 `CLAUDE.md` / `AGENTS.md` / `.cursorrules`
 

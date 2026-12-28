@@ -131,6 +131,6 @@ For multi-model review orchestration, `review-post`, explicit `threads --resolve
 
 ## Contributing & Status
 
-Want to add a **CodeRabbit / Gemini / Claude / Copilot** summary parser, a new CLI locale (`ja`, `ko`, `es`), or try breaking the pure decision core in the **Adversarial Bypass Challenge**? Read [CONTRIBUTING.md](CONTRIBUTING.md) — tests run in under 1 second with zero tokens or dependencies.
+Want to add a **CodeRabbit / Gemini / Claude / Copilot** summary parser, another community CLI locale (beyond `en`, `zh`, `id`, `ja`, `ko`, `es`), or try breaking the pure decision core in the **Adversarial Bypass Challenge**? Read [CONTRIBUTING.md](CONTRIBUTING.md) — tests run in under 1 second with zero tokens or dependencies.
 
 Read [TECHNICAL.md](TECHNICAL.md) before extending the adapter, and [docs/library.md](docs/library.md) for the composable Node/Bun ESM library API. MIT © 2026 sunpochin. See [NOTICE.md](NOTICE.md) for provenance and acknowledgments.

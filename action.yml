@@ -42,7 +42,7 @@ runs:
         case "$locale" in
           en|zh|id|ja|ko|es) ;;
           *)
-            echo "Invalid locale input / 不支援的語系參數 / Masukan bahasa tidak valid / 無効なロケール / 잘못된 로캘 입력 / Idioma no válido" >&2
+            echo "Invalid locale input / 不支援的語系參數 / Masukan bahasa tidak valid / 無効なロケール / 잘못된 로케일 입력 / Idioma no válido" >&2
             exit 2
             ;;
         esac
