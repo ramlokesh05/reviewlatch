@@ -60,7 +60,7 @@ bun run demo:audit
 bun run test
 ```
 
-The ready example exits `0`; the stale-review and sample history-audit examples exit `1`. Invalid input or API failures exit `2`. Add `--json` for machine-readable output, or `--locale en`, `zh`, or `id` for English, Traditional Chinese, or Indonesian output.
+The ready example exits `0`; the stale-review and sample history-audit examples exit `1`. Invalid input or API failures exit `2`. Add `--json` for machine-readable output, or `--locale en`, `zh`, `id`, `ja`, `ko`, or `es` for English, Traditional Chinese, Indonesian, Japanese, Korean, or Spanish output.
 
 ## What It Checks
 

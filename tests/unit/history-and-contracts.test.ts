@@ -849,7 +849,7 @@ test('collectMergedHistory fails closed on repo mismatch, duplicate PRs, bad dat
   }, 'example/project')).toThrow(OperationError);
 });
 
-test.each(['en', 'zh', 'id'] as const)('CLI audit-history runs offline in baseline and policy modes in %s', (locale) => {
+test.each(['en', 'zh', 'id', 'ja', 'ko', 'es'] as const)('CLI audit-history runs offline in baseline and policy modes in %s', (locale) => {
   const baseOut: string[] = [];
   expect(main(['audit-history', '--snapshots', 'examples/history.json', '--locale', locale], () => { throw new Error('network'); }, (l) => baseOut.push(l))).toBe(1);
   expect(baseOut.join('\n')).not.toContain('undefined');

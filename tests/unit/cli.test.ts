@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import { main, parseArgs } from '../../src/cli.ts';
+import { detectLocale, listMessageKeys, SUPPORTED_LOCALES, text } from '../../src/i18n.ts';
 import { BASE, fakeGitHub, HEAD } from '../fixtures.ts';
 
 const config = 'examples/reviewlatch.json';
@@ -14,10 +15,37 @@ test('offline demo runs without authentication or network', () => {
   expect(JSON.parse(output[0]!).decision.ready).toBe(true);
 });
 
-test.each(['en', 'zh', 'id'])('outputs an explicit blocked example in %s', (locale) => {
+test.each(['en', 'zh', 'id', 'ja', 'ko', 'es'] as const)('outputs an explicit blocked example in %s', (locale) => {
   const output: string[] = [];
   expect(main(['check', '--config', config, '--snapshot', 'examples/stale.json', '--locale', locale], undefined, (s) => output.push(s))).toBe(1);
   expect(output.join('\n')).not.toContain('undefined');
+});
+
+test('detectLocale and CLI --locale support en, zh, id, ja, ko, es and reject invalid locales', () => {
+  expect(detectLocale('ja_JP.UTF-8')).toBe('ja');
+  expect(detectLocale('ko-KR')).toBe('ko');
+  expect(detectLocale('es_ES.UTF-8')).toBe('es');
+  expect(detectLocale('es-419')).toBe('es');
+  expect(detectLocale('jafake')).toBe('en');
+  expect(detectLocale('kofake')).toBe('en');
+  expect(detectLocale('esfake')).toBe('en');
+
+  for (const locale of SUPPORTED_LOCALES) {
+    const helpOut: string[] = [];
+    expect(main(['--help', '--locale', locale], undefined, (s) => helpOut.push(s))).toBe(0);
+    expect(helpOut.join('\n')).toContain('ReviewLatch');
+    expect(helpOut.join('\n')).not.toContain('undefined');
+
+    for (const key of listMessageKeys()) {
+      const value = text(key, locale);
+      expect(typeof value).toBe('string');
+      expect(value.trim().length).toBeGreaterThan(0);
+      expect(value).not.toContain('undefined');
+    }
+  }
+
+  expect(main(['check', '--config', config, '--snapshot', 'examples/ready.json', '--locale', 'fr'], undefined, () => {})).toBe(2);
+  expect(() => parseArgs(['--help', '--locale', 'fr'])).toThrow();
 });
 
 test('rejects mutation flags on read-only commands', () => {

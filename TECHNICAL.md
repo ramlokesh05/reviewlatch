@@ -10,7 +10,7 @@ Read only the area you are changing.
 | Composable library API | `src/readiness.ts`, `src/checks.ts`, `src/history.ts`, `src/index.ts` | [Library integration](docs/library.md), `tests/unit/readiness.test.ts`, `tests/unit/history-and-contracts.test.ts` |
 | GitHub collection | `src/github.ts` | [Security](docs/security.md), `tests/unit/github.test.ts` |
 | Mutations | `src/delivery.ts`, `src/review-post.ts`, `src/threads-write.ts` | [Security](docs/security.md), `tests/unit/delivery.test.ts`, `tests/unit/threads-write.test.ts` |
-| CLI and language | `src/bin.ts`, `src/cli.ts`, `src/i18n.ts`, `scripts/build-npm.mjs` | README, `tests/unit/cli.test.ts`, `tests/unit/node-compat.test.ts` |
+| CLI and language | `src/bin.ts`, `src/cli.ts`, `src/i18n.ts` (`en`, `zh`, `id`, `ja`, `ko`, `es`), `scripts/build-npm.mjs` | README, `tests/unit/cli.test.ts`, `tests/unit/node-compat.test.ts` |
 | Empirical OSS audit | `src/history.ts`, `src/github.ts`, `src/model.ts` | [Empirical OSS audit](docs/empirical-oss-audit.md), `tests/unit/github.test.ts` |
 | Agent integration | `action.yml`, `examples/review-gate.yml`, `integrations/antigravity-plugin/` | [Workflow](docs/agent-workflow.md), [Antigravity Plugin](integrations/antigravity-plugin/README.md), `tests/unit/review-loop.test.ts` |
 
