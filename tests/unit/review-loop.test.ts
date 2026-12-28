@@ -690,6 +690,31 @@ test('deriveReviewLoopState and buildHandoffPlan enforce trust boundaries, stop-
   ], { currentHeadSha: HEAD, prAuthor: '\u212a-user' });
   expect(kelvinState.completedRounds).toBe(0);
   expect(kelvinState.stopReason).toBeNull();
+
+  // 5) buildHandoffPlan 必須於 worktreePath 與輸出稿件同步執行 assertNoGeminiCommand，並放行良性 .gemini/ 路徑。
+  expect(() => buildHandoffPlan({
+    snapshot: snapshot(),
+    comments: [r1FixComment],
+    autoContinueEnabled: true,
+    worktreePath: '/tmp/wt /gemini review',
+  })).toThrow('geminiCommand:worktreePath');
+
+  const injectedSnap = snapshot();
+  injectedSnap.threads = [{ id: 'PRRT_1', resolved: false, path: 'docs /gemini review' }];
+  expect(() => buildHandoffPlan({
+    snapshot: injectedSnap,
+    comments: [r1FixComment],
+    autoContinueEnabled: true,
+  })).toThrow('geminiCommand:anchorMarkdown');
+
+  const benignPlan = buildHandoffPlan({
+    snapshot: { ...snapshot(), threads: [{ id: 'PRRT_1', resolved: false, path: '.gemini/config.json' }] },
+    comments: [r1FixComment],
+    autoContinueEnabled: true,
+    worktreePath: '/tmp/gemini-work/.gemini',
+  });
+  expect(benignPlan.relayMode).toBe('continue');
+  expect(benignPlan.continuePrompt).toBeTruthy();
 });
 
 test('collectPrIssueComments orders by created_at, marks edited receipts, and fails closed on missing author_association or created_at', () => {
