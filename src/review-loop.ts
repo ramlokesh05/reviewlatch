@@ -1068,7 +1068,9 @@ export function buildHandoffPlan(input: {
   if (input.worktreePath !== undefined) {
     const wt = requireNonEmptyString(input.worktreePath, 'worktreePath');
     if (hasInvisibleChars(wt) || /[\u0000-\u001f\u007f]/.test(wt)) throw new InputError('worktreePath');
+    // 除 @codex 外亦須攔截 /gemini 斜線指令，防止交接摘要或 worktree 路徑將 bot 觸發指令帶入後續對話。
     assertNoCodexMention(wt, 'worktreePath');
+    assertNoGeminiCommand(wt, 'worktreePath');
     worktreePath = wt;
   }
 
@@ -1154,6 +1156,7 @@ export function buildHandoffPlan(input: {
   ];
   const anchorMarkdown = anchorLines.join('\n');
   assertNoCodexMention(anchorMarkdown, 'anchorMarkdown');
+  assertNoGeminiCommand(anchorMarkdown, 'anchorMarkdown');
 
   let continuePrompt: string | null = null;
   if (relayMode === 'continue') {
@@ -1168,6 +1171,7 @@ export function buildHandoffPlan(input: {
       continuePrompt = `Resume authorized PR review loop on ${safeRepo} PR #${snapshot.number} at HEAD ${snapshot.head}: run clean-context Round ${loopState.nextRound}/${loopState.maxRounds} independent review${prevPart} and post via review-post --input <file> --execute. Stop at round ${loopState.maxRounds} or green delivery check; do not merge without explicit owner authorization.`;
     }
     assertNoCodexMention(continuePrompt, 'continuePrompt');
+    assertNoGeminiCommand(continuePrompt, 'continuePrompt');
   }
 
   return {

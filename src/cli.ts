@@ -21,7 +21,7 @@ import { auditHistory, auditHistoryToSarif, MAX_HISTORY_LIMIT, parseHistoryBundl
 import { mergePullRequest } from './delivery.ts';
 import { InputError, integer, parseSnapshot, parseStrictJson, repository, sha } from './model.ts';
 import { parsePolicy } from './policy.ts';
-import { detectLocale, hasMessageKey, text, type Locale } from './i18n.ts';
+import { detectLocale, hasMessageKey, isSupportedLocale, text, type Locale } from './i18n.ts';
 import { buildHandoffPlan, parseReviewIssueComments, validateReviewPayload } from './review-loop.ts';
 import { postReviewRound } from './review-post.ts';
 import { mutateReviewThreads } from './threads-write.ts';
@@ -85,7 +85,7 @@ function scanOutputPrefs(argv: string[]): { json: boolean; locale: Locale } {
     if (VALUE_FLAGS.has(token)) {
       if (token === '--locale') {
         const next = argv[i + 1];
-        if (next === 'en' || next === 'zh' || next === 'id') locale = next;
+        if (next && isSupportedLocale(next)) locale = next;
       }
       i++;
       continue;
@@ -103,7 +103,7 @@ export function parseArgs(argv: string[]): Args | null {
       const k = argv[i]!;
       if (k === '--locale') {
         const v = argv[++i];
-        if (!v || !['en', 'zh', 'id'].includes(v)) throw new InputError('locale');
+        if (!v || !isSupportedLocale(v)) throw new InputError('locale');
       } else {
         throw new InputError('argument');
       }
@@ -168,8 +168,8 @@ export function parseArgs(argv: string[]): Args | null {
         result.format = value;
       }
       if (key === '--locale') {
-        if (!['en', 'zh', 'id'].includes(value)) throw new InputError('locale');
-        result.locale = value as Locale;
+        if (!isSupportedLocale(value)) throw new InputError('locale');
+        result.locale = value;
       }
     } else throw new InputError('argument');
   }

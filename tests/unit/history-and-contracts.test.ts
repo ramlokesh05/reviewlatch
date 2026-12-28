@@ -1,7 +1,8 @@
 /*
-檔案用途：驗證歷史 PR 審計純函式、分頁讀取、三語 CLI 邊界與純核心/文件契約；所在層：單元與契約測試。
+檔案用途：驗證歷史 PR 審計純函式、分頁讀取、六語 CLI 邊界與純核心/文件契約；所在層：單元與契約測試。
 主要關聯：history.ts、github.ts、cli.ts、index.ts、assets/hero-latch-flow.svg、README.md。
 */
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -849,7 +850,7 @@ test('collectMergedHistory fails closed on repo mismatch, duplicate PRs, bad dat
   }, 'example/project')).toThrow(OperationError);
 });
 
-test.each(['en', 'zh', 'id'] as const)('CLI audit-history runs offline in baseline and policy modes in %s', (locale) => {
+test.each(['en', 'zh', 'id', 'ja', 'ko', 'es'] as const)('CLI audit-history runs offline in baseline and policy modes in %s', (locale) => {
   const baseOut: string[] = [];
   expect(main(['audit-history', '--snapshots', 'examples/history.json', '--locale', locale], () => { throw new Error('network'); }, (l) => baseOut.push(l))).toBe(1);
   expect(baseOut.join('\n')).not.toContain('undefined');
@@ -969,4 +970,46 @@ test('executable documentation contract: README offline commands run and match d
   expect(main(toArgv(pkg.scripts.demo!), () => { throw new Error('network'); }, () => {})).toBe(0);
   expect(main(['check', '--config', 'examples/reviewlatch.json', '--snapshot', 'examples/stale.json'], () => { throw new Error('network'); }, () => {})).toBe(1);
   expect(main(toArgv(pkg.scripts['demo:audit']!), () => { throw new Error('network'); }, () => {})).toBe(1);
+});
+
+test('action.yml contract: accepts ja/ko/es, emits localized fail_input, and rejects invalid locale', () => {
+  const yaml = readFileSync('action.yml', 'utf8');
+  const runIdx = yaml.indexOf('run: |');
+  expect(runIdx).toBeGreaterThan(0);
+  // 移除 bun 執行行，僅離線驗證 shell 的語系白名單與錯誤文案。
+  const script = yaml
+    .slice(runIdx + 'run: |'.length)
+    .split('\n')
+    .map((line) => line.replace(/^ {8}/, ''))
+    .filter((line) => !line.includes('bun --no-env-file'))
+    .join('\n');
+
+  const runAction = (env: Record<string, string>) =>
+    spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env } });
+
+  for (const [locale, expected] of [
+    ['ja', '入力が不正です: pull-request'],
+    ['ko', '잘못된 입력입니다: pull-request'],
+    ['es', 'Entrada no válida: pull-request'],
+  ] as const) {
+    const res = runAction({
+      REVIEWLATCH_LOCALE: locale,
+      REVIEWLATCH_PR: 'abc',
+      REVIEWLATCH_REPOSITORY: 'example/project',
+      REVIEWLATCH_CONFIG: 'examples/reviewlatch.json',
+      REVIEWLATCH_PUBLISH: 'false',
+    });
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain(expected);
+  }
+
+  const badLocale = runAction({
+    REVIEWLATCH_LOCALE: 'fr',
+    REVIEWLATCH_PR: '1',
+    REVIEWLATCH_REPOSITORY: 'example/project',
+    REVIEWLATCH_CONFIG: 'examples/reviewlatch.json',
+    REVIEWLATCH_PUBLISH: 'false',
+  });
+  expect(badLocale.status).toBe(2);
+  expect(badLocale.stderr).toContain('Invalid locale input');
 });
