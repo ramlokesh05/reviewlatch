@@ -25,11 +25,12 @@ import { detectLocale, hasMessageKey, text, type Locale } from './i18n.ts';
 import { buildHandoffPlan, parseReviewIssueComments, validateReviewPayload } from './review-loop.ts';
 import { postReviewRound } from './review-post.ts';
 import { mutateReviewThreads } from './threads-write.ts';
+import { markdownDecision, markdownHistory, markdownError } from './markdown.ts';
 
 const MAX_JSON_FILE_BYTES = 1_048_576;
 const MAX_BODY_FILE_BYTES = 65_536;
 const VALUE_FLAGS = new Set([
-  '--config', '--repo', '--snapshot', '--snapshots', '--limit', '--locale', '--expect-head',
+  '--config', '--repo', '--snapshot', '--snapshots', '--limit', '--locale', '--expect-head', '--format',
   '--input', '--resolve', '--reply-ids', '--reply', '--body-file',
   '--comments', '--disputed', '--anchor-out', '--prompt-out',
 ]);
@@ -53,6 +54,7 @@ type Args = {
   reply?: string;
   bodyFile?: string;
   json: boolean;
+  markdown: boolean;
   locale: Locale;
   execute: boolean;
   publish: boolean;
@@ -75,13 +77,15 @@ function parseCsvIds(raw: string, field: string): string[] {
   return ids;
 }
 
-function scanOutputPrefs(argv: string[]): { json: boolean; locale: Locale } {
+function scanOutputPrefs(argv: string[]): { json: boolean; markdown: boolean; locale: Locale } {
   let json = false;
+  let markdown = false;
   let locale = detectLocale();
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]!;
     // 跳過帶值旗標後面的參數值，避免 --reply "--json" 或 --config "--locale" "zh" 誤切錯誤輸出格式或語系。
     if (VALUE_FLAGS.has(token)) {
+      if (token === '--format' && argv[i + 1] === 'markdown') markdown = true;
       if (token === '--locale') {
         const next = argv[i + 1];
         if (next === 'en' || next === 'zh' || next === 'id') locale = next;
@@ -91,7 +95,7 @@ function scanOutputPrefs(argv: string[]): { json: boolean; locale: Locale } {
     }
     if (token === '--json') json = true;
   }
-  return { json, locale };
+  return { json, markdown, locale };
 }
 
 export function parseArgs(argv: string[]): Args | null {
@@ -117,6 +121,7 @@ export function parseArgs(argv: string[]): Args | null {
     resolveIds: [],
     replyIds: [],
     json: false,
+    markdown: false,
     locale: detectLocale(),
     execute: false,
     publish: false,
@@ -139,6 +144,10 @@ export function parseArgs(argv: string[]): Args | null {
       const value = argv[++i];
       // 拒絕缺值、雙破折號旗標、單獨 '-' 與 '-h' 誤當作檔案路徑或回覆內容。
       if (!value || value.startsWith('--') || value === '-' || value === '-h') throw new InputError(key);
+      if (key === '--format') {
+        if (value !== 'markdown') throw new InputError('format');
+        result.markdown = true;
+      }
       if (key === '--config') result.config = value;
       if (key === '--repo') result.repo = repository(value);
       if (key === '--snapshot') result.snapshot = value;
@@ -169,6 +178,7 @@ export function parseArgs(argv: string[]): Args | null {
     } else throw new InputError('argument');
   }
 
+  if (result.markdown && (result.json || !['check', 'status', 'gate', 'audit-history'].includes(result.command))) throw new InputError('format');
   const hasThreadMutation = result.resolveIds.length > 0 || result.replyIds.length > 0 || result.reply !== undefined || result.bodyFile !== undefined;
   if (result.reply !== undefined && result.bodyFile !== undefined) throw new InputError('reply');
   if (result.command !== 'threads' && hasThreadMutation) throw new InputError('threadsMutation');
@@ -340,6 +350,8 @@ export function main(argv: string[], run: Runner = runGh, write: (line: string) 
       const report = auditHistory(snapshots, policy);
       if (args.json) {
         write(JSON.stringify({ schemaVersion: 1, ...report }));
+      } else if (args.markdown) {
+        write(markdownHistory(report, locale));
       } else {
         const modeLabel = text(report.mode === 'policy' ? 'historyModePolicy' : 'historyModeBaseline', locale);
         const repoPrefix = safeTerminal(report.repository ?? args.repo);
@@ -474,6 +486,7 @@ export function main(argv: string[], run: Runner = runGh, write: (line: string) 
       return unresolved.length ? 1 : 0;
     }
     if (args.json) write(JSON.stringify({ schemaVersion: 1, purpose: args.command === 'gate' ? 'review' : 'merge', snapshot, decision }));
+    else if (args.markdown) write(markdownDecision(snapshot, decision, locale));
     else {
       write(`${safeTerminal(snapshot.repository)} #${snapshot.number} ${snapshot.head.slice(0, 10)}`);
       write(text(decision.ready ? 'ready' : 'blocked', locale));
@@ -485,7 +498,7 @@ export function main(argv: string[], run: Runner = runGh, write: (line: string) 
     const rawDetail = error instanceof InputError ? safeTerminal(error.field) : undefined;
     // 僅轉譯專屬參數錯誤鍵 duplicateFlag，避免將 draft/base 等 schema 欄位名稱誤映射成 PR 狀態文案。
     const detail = rawDetail ? (rawDetail === 'duplicateFlag' && !prefs.json && hasMessageKey(rawDetail) ? text(rawDetail, locale) : rawDetail) : undefined;
-    write(prefs.json ? JSON.stringify({ schemaVersion: 1, error: code, ...(detail ? { field: detail } : {}) }) : `${text(code, locale)}${detail ? `: ${detail}` : ''}`);
+    write(prefs.json ? JSON.stringify({ schemaVersion: 1, error: code, ...(detail ? { field: detail } : {}) }) : prefs.markdown ? markdownError(code, detail, locale) : `${text(code, locale)}${detail ? `: ${detail}` : ''}`);
     return 2;
   }
 }
