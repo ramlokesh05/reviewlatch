@@ -1,12 +1,13 @@
-/* 檔案用途：驗證 CLI 的離線、權限、多語系與審查寫入邊界；所在層：命令列測試；主要關聯：cli.ts。 */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+/* 檔案用途：驗證純唯讀、純英文 CLI 的離線與參數邊界；所在層：命令列測試；主要關聯：cli.ts、messages.ts。 */
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import { main, parseArgs } from '../../src/cli.ts';
+import { hasMessageKey, listMessageKeys, text, type MessageKey } from '../../src/messages.ts';
 import { markdownCell, markdownHistory } from '../../src/markdown.ts';
 import { auditHistory } from '../../src/history.ts';
-import { BASE, fakeGitHub, HEAD } from '../fixtures.ts';
+import { fakeGitHub, HEAD } from '../fixtures.ts';
 
 const config = 'examples/reviewlatch.json';
 
@@ -16,118 +17,80 @@ test('offline demo runs without authentication or network', () => {
   expect(JSON.parse(output[0]!).decision.ready).toBe(true);
 });
 
-test.each(['en', 'zh', 'id'])('outputs an explicit blocked example in %s', (locale) => {
+test('outputs explicit English blocked reason for stale snapshot', () => {
   const output: string[] = [];
-  expect(main(['check', '--config', config, '--snapshot', 'examples/stale.json', '--locale', locale], undefined, (s) => output.push(s))).toBe(1);
+  expect(main(['check', '--config', config, '--snapshot', 'examples/stale.json'], () => { throw new Error('network'); }, (s) => output.push(s))).toBe(1);
+  expect(output.join('\n')).toContain('Blocked.');
   expect(output.join('\n')).not.toContain('undefined');
 });
 
-test('rejects mutation flags on read-only commands', () => {
-  expect(() => parseArgs(['status', '7', '--repo', 'example/project', '--config', config, '--execute'])).toThrow();
-  expect(() => parseArgs(['threads', '7', '--repo', 'example/project', '--config', config, '--execute'])).toThrow();
-  expect(() => parseArgs(['threads', '7', '--repo', 'example/project', '--resolve', 'PRRT_1', '--reply-ids', 'PRRT_2', '--execute'])).toThrow();
-  expect(() => parseArgs(['check', '--config', config, '--snapshot', 'examples/ready.json', '--publish'])).toThrow();
+test('messages table contains non-empty English strings and rejects prototype keys', () => {
+  const keys = listMessageKeys();
+  expect(keys.length).toBeGreaterThan(20);
+  for (const key of keys) {
+    const value = text(key);
+    expect(typeof value).toBe('string');
+    expect(value.trim().length).toBeGreaterThan(0);
+    expect(value).not.toContain('undefined');
+    expect(hasMessageKey(key)).toBe(true);
+  }
+  expect(hasMessageKey('__proto__')).toBe(false);
+  expect(hasMessageKey('toString')).toBe(false);
+  expect(() => text('__proto__' as MessageKey)).toThrow(RangeError);
+  expect(() => text('constructor' as MessageKey)).toThrow(RangeError);
 });
 
-test('publishing invalidates an older green status before collecting evidence', () => {
-  const fake = fakeGitHub(); const output: string[] = [];
-  const run = (args: string[]) => {
-    if (args[0]!.includes('/reviews?')) throw new Error('private error detail');
-    return fake.run(args);
-  };
-  expect(main(['gate', '7', '--repo', 'example/project', '--config', config, '--publish', '--json'], run, (s) => output.push(s))).toBe(2);
-  expect(fake.calls.filter((a) => a.includes('POST'))).toHaveLength(1);
-  expect(fake.calls.find((a) => a.includes('POST'))).toContain('state=pending');
-  expect(output.join('')).not.toContain('private error detail');
-});
-
-test('review-post supports dry-run and execute modes via CLI', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cli-review-post-'));
-  try {
-    const payloadFile = join(dir, 'payload.json');
-    writeFileSync(
-      payloadFile,
-      JSON.stringify({
-        prNumber: 7,
-        round: 1,
-        maxRounds: 3,
-        headSha: HEAD,
-        baseRef: 'main',
-        mergeBaseSha: BASE,
-        reviewerModel: 'reviewer-example',
-        implementerModel: 'implementer-example',
-        reviewerContext: 'clean-subagent',
-        checkedAreas: ['tests'],
-        verificationCommands: ['bun run test'],
-        limitations: ['synthetic'],
-        findings: [],
-      }),
-    );
-
-    const dryOut: string[] = [];
-    expect(
-      main(
-        ['review-post', '--input', payloadFile, '--repo', 'example/project', '--json'],
-        () => { throw new Error('dry-run should not call GitHub'); },
-        (s) => dryOut.push(s),
-      ),
-    ).toBe(0);
-    expect(JSON.parse(dryOut[0]!).dryRun).toBe(true);
-
-    const execOut: string[] = [];
-    expect(
-      main(
-        ['review-post', '--input', payloadFile, '--repo', 'example/project', '--execute', '--json'],
-        () => ({ html_url: 'https://github.com/example/project/pull/7#issuecomment-1' }),
-        (s) => execOut.push(s),
-      ),
-    ).toBe(0);
-    const parsed = JSON.parse(execOut[0]!);
-    expect(parsed.dryRun).toBe(false);
-    expect(parsed.decision.action).toBe('clean');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+test('--help outputs English read-only commands without removed commands or flags', () => {
+  const helpOut: string[] = [];
+  expect(main(['--help'], undefined, (s) => helpOut.push(s))).toBe(0);
+  const help = helpOut.join('\n');
+  for (const cmd of ['check', 'status', 'threads', 'gate', 'audit-history']) {
+    expect(help).toContain(cmd);
+  }
+  expect(help).toContain('gh pr merge');
+  for (const removed of ['--locale', '--publish', '--execute', 'review-post', 'handoff-plan', 'merge N']) {
+    expect(help).not.toContain(removed);
   }
 });
 
-test('threads --resolve --reply supports dry-run and execute modes via CLI', () => {
-  const calls: string[][] = [];
-  const run = (args: string[]) => {
-    calls.push(args);
-    if (args[0] === 'graphql' && (args.find((a) => a.startsWith('query=')) ?? '').includes('reviewThreads(')) {
-      return {
-        data: {
-          repository: {
-            pullRequest: {
-              reviewThreads: {
-                pageInfo: { hasNextPage: false, endCursor: null },
-                nodes: [{ id: 'PRRT_1', isResolved: false, isOutdated: false, path: 'src/a.ts', line: 5, comments: { nodes: [{ databaseId: 101 }] } }],
-              },
-            },
-          },
-        },
-      };
-    }
-    if (args[0] === 'graphql') return { data: { resolveReviewThread: { thread: { id: 'PRRT_1', isResolved: true } } } };
-    if (args[0]!.includes('/comments/101/replies')) return { html_url: 'https://github.com/example/project/pull/7#reply-1' };
-    throw new Error(`Unexpected call: ${args.join(' ')}`);
-  };
+test('rejects removed commands, removed flags, and trailing flags on --help with exit 2', () => {
+  const removedInvocations = [
+    ['merge', '7', '--repo', 'example/project', '--config', config],
+    ['review-post', '--input', 'payload.json', '--repo', 'example/project'],
+    ['handoff-plan', '7', '--repo', 'example/project'],
+    ['check', '--config', config, '--snapshot', 'examples/ready.json', '--locale', 'zh'],
+    ['status', '7', '--repo', 'example/project', '--config', config, '--execute'],
+    ['gate', '7', '--repo', 'example/project', '--config', config, '--publish'],
+    ['merge', '7', '--repo', 'example/project', '--config', config, '--expect-head', HEAD],
+    ['threads', '7', '--repo', 'example/project', '--resolve', 'PRRT_1'],
+    ['threads', '7', '--repo', 'example/project', '--reply', 'Fixed'],
+    ['audit-history', '--snapshots', 'examples/history.json', '--format', 'sarif'],
+    ['--help', '--locale', 'en'],
+    ['--help', '--json'],
+  ];
+  for (const argv of removedInvocations) {
+    expect(() => parseArgs(argv)).toThrow();
+    expect(main(argv, () => { throw new Error('network'); }, () => {})).toBe(2);
+  }
+});
 
-  const dryOut: string[] = [];
-  expect(
-    main(['threads', '7', '--repo', 'example/project', '--resolve', 'PRRT_1', '--reply', 'Fixed', '--json'], run, (s) => dryOut.push(s)),
-  ).toBe(0);
-  expect(JSON.parse(dryOut[0]!).dryRun).toBe(true);
-  expect(calls).toHaveLength(1);
+test('rejects symlinked --config and --snapshot files and handles duplicateFlag cleanly', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rl-cli-'));
+  try {
+    const target = join(dir, 'target.json');
+    const link = join(dir, 'link.json');
+    writeFileSync(target, '{}');
+    symlinkSync(target, link);
 
-  const execOut: string[] = [];
-  expect(
-    main(['threads', '7', '--repo', 'example/project', '--resolve', 'PRRT_1', '--reply', 'Fixed', '--execute', '--json'], run, (s) => execOut.push(s)),
-  ).toBe(0);
-  const res = JSON.parse(execOut[0]!);
-  expect(res.dryRun).toBe(false);
-  expect(res.resolved).toEqual(['PRRT_1']);
-  expect(res.replied).toHaveLength(1);
+    expect(main(['check', '--config', link, '--snapshot', 'examples/ready.json'], () => { throw new Error('network'); }, () => {})).toBe(2);
+    expect(main(['check', '--config', config, '--snapshot', link], () => { throw new Error('network'); }, () => {})).toBe(2);
+
+    const dupOut: string[] = [];
+    expect(main(['check', '--config', config, '--config', config, '--snapshot', 'examples/ready.json'], () => { throw new Error('network'); }, (s) => dupOut.push(s))).toBe(2);
+    expect(dupOut.join('\n')).toContain('Duplicate flag provided');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('Markdown summary escapes untrusted text and strips controls', () => {
@@ -136,14 +99,10 @@ test('Markdown summary escapes untrusted text and strips controls', () => {
   for (const bad of ['|', '<', '>', '`', '\n', '\u202e', '\x1b', '\x7f', 'https:']) expect(value).not.toContain(bad);
 });
 
-test.each([
-  ['en', 'Field', 'No merged pull requests found to audit'],
-  ['zh', '欄位', '沒有找到可審計的已合併 PR'],
-  ['id', 'Kolom', 'Tidak ditemukan PR tergabung untuk diaudit'],
-] as const)('Markdown empty history and headers in %s', (locale, header, empty) => {
-  const output = markdownHistory(auditHistory([], null), locale);
-  expect(output).toContain(header);
-  expect(output).toContain(empty);
+test('Markdown empty history and English headers', () => {
+  const output = markdownHistory(auditHistory([], null));
+  expect(output).toContain('Field');
+  expect(output).toContain('No merged pull requests found to audit');
   expect(output).toContain('| --- | --- |');
 });
 

@@ -1,9 +1,12 @@
 <!-- 檔案用途：繁中專案入口；所在層：根目錄；主要關聯：README.md、CONTRIBUTING.md、docs/agent-workflow.md。 -->
 # ReviewLatch 審查閂
 
+> [!NOTE]
+> 本繁體中文說明文件於重構期間暫時凍結，以 [`README.md`](README.md)（英文版）作為唯一真相來源（Single Source of Truth）；待核心瘦身與 `--json` 規格定案後將一次性批次同步。
+
 **跨模型 AI Coding 工作流的最後一哩安全栓 —— 加上 30 秒歷史照妖鏡，只讓確實審過目前版本的 PR 合併。**
 
-[English](README.md) · [參與貢獻](CONTRIBUTING.md) · [設定說明](docs/configuration.md) · [AI 工作流程](docs/agent-workflow.md) · [安全邊界](docs/security.md) · [紅藍對抗報告](docs/adversarial-benchmark.md) · [25 倉實證審計](docs/empirical-oss-audit.md)
+[English](README.md) · [參與貢獻](CONTRIBUTING.md) · [設定說明](docs/configuration.md) · [AI 工作流程](docs/agent-workflow.md) · [安全邊界](docs/security.md) · [紅藍對抗報告](docs/adversarial-benchmark.md) · [150 倉實證審計](docs/empirical-150-audit.md) · [25 倉基線](docs/empirical-oss-audit.md) · [互動圖表](docs/empirical-150-chart.html)
 
 ## 30 秒唯讀健檢：掃描自己專案的已合併 PR
 
@@ -25,6 +28,11 @@ bun src/cli.ts audit-history --repo OWNER/REPO --limit 20 --locale zh
 ```
 
 無設定檔的基線模式會把所有非 `SUCCESS`（含 `SKIPPED`／`NEUTRAL`／`PENDING`）檢查視為缺口；經典 Commit Status（無 GitHub App ID）則會彙報為 `unpinned-checks` 來源警示。
+
+> **為什麼需要這層門閂？149 個不重複開源組織、2,980 筆已合併 PR 匿名唯讀實證：**
+> - 即使排除 CI check，仍有 **57.7%**（1,720 / 2,980）的 PR 存在人為審查或討論缺口。
+> - **10.0%**（298 / 2,980）的 PR 帶著未解討論串直接合併 —— 其中 **42.3%**（126 / 298）其實已經拿到最新 `head` 的正式 `APPROVED`。
+> - 光靠 GitHub `APPROVED`，擋不住未解對話與過期審查。*（無 `--config` 的嚴格基線無法區分 maintainer 刻意直推與意外繞過；詳見 [完整報告](docs/empirical-150-audit.md) 與 [互動圖表](docs/empirical-150-chart.html)。）*
 
 ## 定位對照：ReviewLatch 解決什麼盲區？
 
@@ -54,7 +62,7 @@ bun run demo:audit -- --locale zh
 bun run test
 ```
 
-第一份為可合併範例（exit `0`）；第二份為過期審查、第三份為離線歷史審計範例（皆為 exit `1`）；輸入或 API 錯誤回傳 `2`。支援 `--locale en` / `zh` / `id` 三語與 `--json`。
+第一份為可合併範例（exit `0`）；第二份為過期審查、第三份為離線歷史審計範例（皆為 exit `1`）；輸入或 API 錯誤回傳 `2`。支援 `--locale en` / `zh` / `id` / `ja` / `ko` / `es` 六語與 `--json`。
 
 ## 貼進 `CLAUDE.md` / `AGENTS.md` / `.cursorrules`
 

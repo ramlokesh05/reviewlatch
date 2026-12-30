@@ -1,9 +1,9 @@
 /*
-檔案用途：純 Markdown 摘要格式化；所在層：呈現層；主要關聯：cli.ts、i18n.ts、gate.ts、history.ts。
+檔案用途：純 Markdown 摘要格式化；所在層：呈現層；主要關聯：cli.ts、messages.ts、gate.ts、history.ts。
 */
 import type { Decision } from './gate.ts';
 import type { HistoryAuditReport } from './history.ts';
-import { text, type Locale, type MessageKey } from './i18n.ts';
+import { text, type MessageKey } from './messages.ts';
 import type { Snapshot } from './model.ts';
 
 export function markdownCell(value: string): string {
@@ -18,8 +18,8 @@ function table(headers: string[], rows: string[][]): string {
   return [row(headers), '| ' + headers.map(() => '---').join(' | ') + ' |', ...rows.map(row)].join('\n');
 }
 
-export function markdownDecision(snapshot: Snapshot, decision: Decision, locale: Locale): string {
-  const t = (key: MessageKey) => text(key, locale);
+export function markdownDecision(snapshot: Snapshot, decision: Decision): string {
+  const t = (key: MessageKey) => text(key);
   const rows = [
     [t('summaryRepository'), snapshot.repository],
     [t('summaryPr'), String(snapshot.number)],
@@ -32,8 +32,8 @@ export function markdownDecision(snapshot: Snapshot, decision: Decision, locale:
       decision.reasons.map((reason) => [t(reason.code), reason.detail ?? ''])) : '');
 }
 
-export function markdownHistory(report: HistoryAuditReport, locale: Locale): string {
-  const t = (key: MessageKey) => text(key, locale);
+export function markdownHistory(report: HistoryAuditReport): string {
+  const t = (key: MessageKey) => text(key);
   const summary = table([t('summaryField'), t('summaryValue')], [
     [t('summaryRepository'), report.repository ?? ''],
     [t(report.mode === 'policy' ? 'historyModePolicy' : 'historyModeBaseline'), t('historySummary')],
@@ -48,6 +48,6 @@ export function markdownHistory(report: HistoryAuditReport, locale: Locale): str
   return summary + (findings.length ? '\n\n' + table([t('summaryPr'), t('summaryHead'), t('summaryBranch'), t('summaryFinding'), t('summaryDetail')], findings) : '');
 }
 
-export function markdownError(code: MessageKey, detail: string | undefined, locale: Locale): string {
-  return table([text('summaryResult', locale), text('summaryDetail', locale)], [[text(code, locale), detail ?? '']]);
+export function markdownError(code: MessageKey, detail: string | undefined): string {
+  return table([text('summaryResult'), text('summaryDetail')], [[text(code), detail ?? '']]);
 }
